@@ -21,10 +21,13 @@ DEEP = {"Red": "#7A0F2A", "Teal": "#0B4F6C", "Blue": "#0B2E6E", "Lime": "#0F5E36
 PARTNER = {"Red": "#FF9AA4", "Teal": "#7CF29B", "Blue": "#7CE7FF", "Lime": "#7EDB1F", "Gold": "#FF9A1F", "Violet": "#7AC8FF"}
 
 DARK = {"ground": "#060405", "ink": "#F7F5F3", "ink2": "#DDD6D2", "on": "#0A0506", "panel": "#120D0FB8", "well": "#FFFFFF12",
-        "chip": "#FFFFFF14", "line": "#FFFFFF2E", "wall": "#0D090A", "orb": "0.42", "orb2": "0.75", "chart": "none"}
+        "chip": "#FFFFFF14", "line": "#FFFFFF2E", "wall": "#0D090A", "orb": "0.42", "orb2": "0.75", "chart": "none",
+        "blur": "blur(18px)"}
+# Light: no blur behind the boxes - on long pages (Sensor) the browser then stopped drawing the text inside them;
+# the light panels are almost solid white anyway
 LIGHT = {"ground": "#F2EEE8", "ink": "#17110F", "ink2": "#4A403C", "on": "#FFFFFF", "panel": "#FFFFFFC7", "well": "#FFFFFFB3",
          "chip": "#17110F12", "line": "#17110F26", "wall": "#FFFFFF", "orb": "0.26", "orb2": "0.2",
-         "chart": "invert(1) hue-rotate(180deg)"}
+         "chart": "invert(1) hue-rotate(180deg)", "blur": "none"}
 
 # Which window of the Home house lights up for each part of "Where it goes" (uci_loader.APPLIANCE_COLUMNS)
 WINDOWS = {"Kitchen": "kitchen", "Laundry": "laundry", "Water heater & AC": "heater", "Other (not sub-metered)": "other"}
@@ -62,15 +65,16 @@ BASE_CSS = """
 .stApp [data-testid="stCaptionContainer"] p, .stApp [data-testid="stMetricLabel"] p { color: var(--ink2); }
 .stApp [data-testid="stMetricValue"] div { color: var(--ink); }
 .stApp [data-testid="stMetric"], .stApp [data-testid="stExpander"] details, .stApp [data-testid="stAlert"] {
-  background: var(--panel); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
 }
 .stApp [data-testid="stMetric"] { padding: 14px 16px; }
 .stApp [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"][class*="st-key-card"],
 .stApp div[class*="st-key-card"] {
   background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 18px;
-  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
 }
 .stApp [data-baseweb="input"], .stApp [data-baseweb="base-input"], .stApp [data-baseweb="textarea"], .stApp [data-baseweb="select"] > div, .stApp [data-testid="stNumberInputContainer"],
+.stApp [data-testid="stSelectbox"] [role="group"],
 .stApp [data-testid="stTextInputRootElement"], .stApp [data-testid="stDateInput"] > div > div {
   background: var(--well); border-color: var(--line); color: var(--ink);
 }
@@ -84,6 +88,10 @@ BASE_CSS = """
 .stApp button[data-testid^="stBaseButton"]:hover { border-color: var(--accent); }
 .stApp [data-testid="stSlider"] [role="slider"] { background: var(--accent); }
 .stApp [data-testid="stSliderThumbValue"], .stApp [data-testid="stSliderTickBarMin"], .stApp [data-testid="stSliderTickBarMax"] { color: var(--ink); }
+/* segmented buttons (Lamp 2 by hand: Auto / On / Off) */
+.stApp [data-testid="stButtonGroup"] button { background: var(--chip); border-color: var(--line); color: var(--ink); }
+.stApp [data-testid="stButtonGroup"] button[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.stApp [data-testid="stButtonGroup"] button[aria-checked="true"] p { color: var(--on); }
 .stApp [data-testid="stTab"][aria-selected="true"] p { color: var(--accent); }
 .stApp [data-testid="stTab"] .react-aria-SelectionIndicator { background: var(--accent); }
 .stApp [data-testid="stProgressBarTrack"] { background: var(--line); }
