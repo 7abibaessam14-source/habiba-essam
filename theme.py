@@ -108,6 +108,7 @@ BASE_CSS = """
 .stApp [data-testid="stAppDeployButton"], .stApp [data-testid="stToolbarActions"] { display: none; }
 /* Dark / Light, the color circles and the language, in one row */
 .st-key-energy_controls { gap: 6px 22px; align-items: center; }
+@media (min-width: 769px) { .st-key-energy_controls { margin-top: -56px; } }  /* a bit higher, closer to the tabs (a phone has less space above) */
 .st-key-theme_color [data-testid="stRadioGroup"], .st-key-theme_color [role="radiogroup"] { gap: 2px 8px; }
 .st-key-theme_color [data-testid="stRadioOption"] > div > div:first-child { width: 22px; height: 22px; border: 2px solid var(--line); }
 .st-key-theme_color [data-testid="stRadioOption"]:has(input:checked) > div > div:first-child { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -116,6 +117,11 @@ BASE_CSS = """
 /* the page background: fixed behind everything */
 .st-key-energy_bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
 .st-key-energy_bg > * { position: absolute; inset: 0; }
+/* Home: the house only sits behind the first screen and scrolls away, so it is never behind text lower down;
+   faint wires stay behind the rest of the page */
+.st-key-energy_top { position: absolute; top: 0; left: 0; right: 0; height: 100vh; z-index: 0; pointer-events: none; overflow: hidden; }
+.st-key-energy_top > * { position: absolute; inset: 0; }
+.energy-under { position: absolute; inset: 0; background-repeat: no-repeat; background-size: 100% 100%; opacity: .45; }
 .energy-scene { position: absolute; inset: 0; overflow: hidden; }
 .energy-art { position: absolute; inset: 0; background-repeat: no-repeat; background-size: 100% 100%; }
 .energy-orb { position: absolute; border-radius: 50%; filter: blur(110px); }
@@ -274,10 +280,16 @@ def scene_for(page, lit=None):
     return _house(lit) if page == "home" else SCENES.get(page, CHARTS)
 
 
+def _svg_url(svg, mode, color):
+    svg = svg.replace("var(--accent)", accent(mode, color)).replace("var(--wall)", (LIGHT if mode == "Light" else DARK)["wall"])
+    return f'url("data:image/svg+xml,{quote(svg, safe="")}")'
+
+
 def art_css(page, mode, color, lit=None, rtl=False):
     """The CSS rule that shows the page's scene, with this mode's and color's values written into the image."""
-    svg = scene_for(page, lit).replace("var(--accent)", accent(mode, color)).replace("var(--wall)", (LIGHT if mode == "Light" else DARK)["wall"])
-    rule = f'.energy-art {{ background-image: url("data:image/svg+xml,{quote(svg, safe="")}"); }}\n'
+    rule = f".energy-art {{ background-image: {_svg_url(scene_for(page, lit), mode, color)}; }}\n"
+    if page == "home":  # the wires behind the rest of the Home page, under the house that scrolls away
+        rule += f".energy-under {{ background-image: {_svg_url(WIRES, mode, color)}; }}\n"
     if rtl and page == "home":  # Arabic text starts on the right, so the house moves left, clear of the sidebar on a big screen
         rule += ".energy-art { transform: scaleX(-1); }\n@media (min-width: 769px) { .energy-art { transform: translateX(300px) scaleX(-1); } }\n"
     return rule
@@ -287,5 +299,12 @@ def apply(page, mode="Dark", color="Red", lit=None, rtl=False):
     """Puts the colors and the page's moving background on the page."""
     # BASE_CSS first: its font @import must open the sheet
     st.html(f"<style>{BASE_CSS}{theme_vars(mode, color)}{art_css(page, mode, color, lit, rtl)}</style>")
-    with st.container(key="energy_bg"):
-        st.html('<div class="energy-scene"><div class="energy-orb a"></div><div class="energy-orb b"></div><div class="energy-art"></div></div>')
+    orbs = '<div class="energy-orb a"></div><div class="energy-orb b"></div>'
+    if page != "home":
+        with st.container(key="energy_bg"):
+            st.html(f'<div class="energy-scene">{orbs}<div class="energy-art"></div></div>')
+        return
+    with st.container(key="energy_bg"):  # glow + faint wires stay while you scroll
+        st.html(f'<div class="energy-scene">{orbs}<div class="energy-under"></div></div>')
+    with st.container(key="energy_top"):  # the house scrolls away with the first screen
+        st.html('<div class="energy-scene"><div class="energy-art"></div></div>')

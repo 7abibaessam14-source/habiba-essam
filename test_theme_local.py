@@ -57,7 +57,10 @@ art = unquote(theme.art_css("home", "Light", "Gold"))
 check("the background image has the real color", theme.LIGHT_ACCENT["Gold"] in art)
 check("the background image has no CSS variables left", "var(--" not in art)
 for page in ("home", "bill", "assistant", "reports", "forecast"):
-    check(f"{page}: the background image is valid XML", ET.fromstring(unquote(theme.art_css(page, "Dark", "Red")).split("svg+xml,", 1)[1].rsplit('")', 1)[0]) is not None)
+    images = [part.split('")', 1)[0] for part in theme.art_css(page, "Dark", "Red").split("svg+xml,")[1:]]
+    check(f"{page}: every background image is valid XML", bool(images) and all(ET.fromstring(unquote(i)) is not None for i in images))
+check("Home also has the faint wires", ".energy-under" in theme.art_css("home", "Dark", "Red"))
+check("other pages have no wires layer", ".energy-under" not in theme.art_css("bill", "Dark", "Red"))
 
 check("Arabic moves the house to the left", "scaleX(-1)" in theme.art_css("home", "Dark", "Red", rtl=True))
 check("English keeps the house on the right", "scaleX(-1)" not in theme.art_css("home", "Dark", "Red"))
