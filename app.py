@@ -52,6 +52,7 @@ import powersave
 import sensor
 import sensor_ai
 import startup_cache
+import accessibility
 import store
 import theme
 import weather
@@ -1934,7 +1935,9 @@ with st.sidebar:
 # ---- The look: the page's moving background, then Dark / Light, color and language --
 theme.apply(page_key, st.session_state.theme_mode, st.session_state.theme_color,
             theme.WINDOWS.get(st.session_state.get("home_area")), is_ar())
+accessibility.apply(st.session_state.theme_mode)  # read aloud, bigger text, stronger colors, simple view
 with st.container(key="energy_controls", horizontal=True, horizontal_alignment="right"):
+    accessibility.settings_button()
     st.radio(T("Dark or light mode"), theme.MODES, key="theme_mode", horizontal=True, format_func=T,
              label_visibility="collapsed", width="content")
     st.radio(T("Color"), theme.COLORS, key="theme_color", horizontal=True, format_func=T,
@@ -1951,6 +1954,8 @@ if source_name.startswith("DEMO"):
         "and there are no data files in the 'data' folder. "
         f"Reason: {str(snowflake_error)[:250]}"
     )
+if page_key == "home":
+    accessibility.question()  # once per visit: how would you like to use AmperEC?
 if page_key != "home":
     st.title(f"{pg.icon} {pg.title}")
     st.caption(T(PAGE_INTRO.get(page_key, "")))
