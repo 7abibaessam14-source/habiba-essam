@@ -27,6 +27,8 @@ from billing import bill_egp, co2_kg, next_tier, price_of_next_kwh
 
 PHOTO_MODEL = "qwen/qwen3.8-27b"  # reads images; a Groq preview model, so check it is still listed if photo calls fail
 CHAT_MODEL = "openai/gpt-oss-120b"  # clearest Arabic and correct tool use of the models tried on Groq
+SPEECH_MODEL = "whisper-large-v3-turbo"  # turns a spoken question into text (Arabic and English)
+MAX_AUDIO_BYTES = 5_000_000  # about 2.5 minutes of the browser's WAV recording; a question is much shorter
 TIMEOUT_S = 60.0
 MAX_IMAGE_SIDE = 1568  # bigger photos are only slower and dearer, not clearer for the model
 MAX_HISTORY = 20  # messages sent to the model; older ones stay on the screen only
@@ -198,6 +200,30 @@ def _create(client, **kw):
     if choice.finish_reason not in ("stop", "tool_calls"):
         raise AssistantError("The assistant could not answer that. Please ask in another way.")
     return choice.message
+
+
+def transcribe(raw, lang="en", client=None):
+    """A recorded question (WAV bytes) -> its text, by Whisper on Groq. AssistantError when it fails or is empty."""
+    if not raw:
+        raise AssistantError("The recording is empty. Please try again.")
+    if len(raw) > MAX_AUDIO_BYTES:
+        raise AssistantError("The recording is too long. Please ask a shorter question.")
+    client = client or groq.Groq(api_key=api_key(), timeout=TIMEOUT_S)
+    try:
+        r = client.audio.transcriptions.create(file=("question.wav", raw), model=SPEECH_MODEL,
+                                               language="ar" if lang == "ar" else "en", temperature=0.0)
+    except groq.AuthenticationError as e:
+        raise AssistantError("The assistant's API key is not valid.") from e
+    except groq.RateLimitError as e:
+        raise AssistantError("The assistant is busy. Please try again in a minute.") from e
+    except groq.APIConnectionError as e:
+        raise AssistantError("Could not reach the assistant. Check the internet connection.") from e
+    except groq.APIStatusError as e:
+        raise AssistantError("Could not understand the recording. Please try again or type your question.") from e
+    text = str(getattr(r, "text", "") or "").strip()
+    if not text:
+        raise AssistantError("Could not hear a question. Please speak closer to the microphone or type it.")
+    return text
 
 
 def read_meter_photo(raw, lang="en", client=None):

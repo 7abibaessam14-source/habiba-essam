@@ -1638,6 +1638,9 @@ def render_assistant():
                         st.session_state.meter_pending = {"reading": reply["proposed"], "source": "chat"}
                         st.session_state.meter_nonce += 1
                     add_assistant_note(reply["text"] or T("Please check the reading below."))
+                    if st.session_state.pop("meter_by_voice", False):  # asked by voice -> the answer is read aloud
+                        st.session_state.meter_speak = st.session_state.get("meter_speak_n", 0) + 1
+                        st.session_state.meter_speak_n = st.session_state.meter_speak
                     st.rerun()
 
     # a reading from a photo or the chat is only a proposal until the user presses Confirm
@@ -1669,6 +1672,24 @@ def render_assistant():
                 st.error(T(msg))
             if b2.button(T("Cancel"), icon=":material/close:", width="stretch"):
                 del st.session_state.meter_pending
+                st.rerun()
+
+    # voice: record a question -> Whisper (Groq) writes it -> the same chat; every answer has a speaker button
+    accessibility.chat_voice(st.session_state.pop("meter_speak", None))
+    st.session_state.setdefault("meter_voice_n", 0)
+    voice = st.audio_input(T("Ask by voice"), key=f"meter_voice_{st.session_state.meter_voice_n}", disabled=not has_key,
+                           help=T("Press the microphone, ask your question, then press stop. The recording is sent to "
+                                  "the Groq API to turn it into text and is not saved."))
+    if voice is not None and assistant_call_allowed():
+        st.session_state.meter_voice_n += 1  # a fresh recorder for the next question
+        with st.spinner(T("Listening to your question...")):
+            try:
+                question = meter_assistant.transcribe(voice.getvalue(), lang)
+            except meter_assistant.AssistantError as e:
+                st.error(T(str(e)))
+            else:
+                st.session_state.meter_chat.append({"role": "user", "content": question})
+                st.session_state.meter_ask = st.session_state.meter_by_voice = True
                 st.rerun()
 
     if question := st.chat_input(T("Ask about your electricity, or write your meter reading"), disabled=not has_key):

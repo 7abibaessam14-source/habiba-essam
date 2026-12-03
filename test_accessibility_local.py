@@ -39,6 +39,9 @@ check("script uses the free browser voice (no key, no server)", "speechSynthesis
 check("script is added only once per page", "if (window.__aecRead) { window.__aecRead(); return; }" in en)
 check("never asks about a disability", "disab" not in (a.__doc__.split("It never")[0] + "".join(a.LABELS.values())).lower())
 check("every option has an Arabic label", all(a.LABELS[o] in a.AR for o in a.OPTIONS))
+check("chat answers get speaker buttons (assistant only)", "stChatMessageAvatarAssistant" in a.CHAT_CSS and "stChatMessage" in en)
+check("speak-last script reads the newest answer", "%N%" not in a.SPEAK_LAST_JS.replace("%N%", "3") and ".pop()" in a.SPEAK_LAST_JS)
+check("voice messages have Arabic", "Ask by voice" in a.AR and "Listening to your question..." in a.AR)
 
 # ---- the Home question (AppTest runs a tiny page that uses the module like app.py does)
 PAGE = """

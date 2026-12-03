@@ -259,6 +259,41 @@ params = inspect.signature(groq.Groq(api_key="test").chat.completions.create).pa
 check("the SDK accepts every setting used here",
       {"reasoning_format", "reasoning_effort", "response_format", "max_completion_tokens", "tools"} <= set(params))
 
+# ---- voice: a recorded question -> text (fake Whisper) ----
+class FakeSpeech:
+    def __init__(self, text="How much will I pay?", error=None):
+        self.text, self.error, self.sent = text, error, None
+        self.audio = NS(transcriptions=NS(create=self.create))
+
+    def create(self, **kw):
+        self.sent = kw
+        if self.error:
+            raise self.error
+        return NS(text=self.text)
+
+
+s = FakeSpeech("  كام هدفع الشهر ده؟ ")
+check("voice: the spoken question comes back as text", ma.transcribe(b"RIFFdata", "ar", client=s) == "كام هدفع الشهر ده؟")
+check("voice: Whisper is told the site's language", s.sent["language"] == "ar" and s.sent["model"] == ma.SPEECH_MODEL)
+check("voice: the recording is sent as a WAV file", s.sent["file"] == ("question.wav", b"RIFFdata"))
+ma.transcribe(b"x", "en", client=s)
+check("voice: English site -> English", s.sent["language"] == "en")
+empty_fake, long_fake = FakeSpeech(), FakeSpeech()
+for name, raw, fake, word in [
+    ("an empty recording", b"", empty_fake, "empty"),
+    ("a too long recording", b"x" * (ma.MAX_AUDIO_BYTES + 1), long_fake, "too long"),
+    ("silence (no words heard)", b"x", FakeSpeech("   "), "hear"),
+    ("no internet", b"x", FakeSpeech(error=groq.APIConnectionError(request=httpx.Request("POST", "https://x"))), "internet"),
+]:
+    try:
+        ma.transcribe(raw, "en", client=fake)
+        check(f"voice: {name} gives a clear message", False)
+    except ma.AssistantError as e:
+        check(f"voice: {name} gives a clear message", word in str(e))
+check("voice: nothing is sent to Groq for an empty or too long recording", empty_fake.sent is None and long_fake.sent is None)
+params = inspect.signature(groq.Groq(api_key="test").audio.transcriptions.create).parameters
+check("voice: the SDK accepts every setting used here", {"file", "model", "language", "temperature"} <= set(params))
+
 # ---- saved readings, in a file ----
 with tempfile.TemporaryDirectory() as tmp:
     f = Path(tmp) / "readings.json"

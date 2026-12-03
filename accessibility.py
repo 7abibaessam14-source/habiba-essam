@@ -35,6 +35,18 @@ AR.update({
     "Accessibility": "سهولة الاستخدام",
     "Ease of use": "سهولة الاستخدام",
     "Read aloud": "اقرأ بصوت عالٍ",
+    # Meter assistant voice (app.py, meter_assistant.transcribe)
+    "Ask by voice": "اسأل بصوتك",
+    "Press the microphone, ask your question, then press stop. The recording is sent to the Groq API to turn it "
+    "into text and is not saved.": "اضغط الميكروفون، اسأل سؤالك، ثم اضغط إيقاف. التسجيل يُرسل إلى Groq لتحويله "
+    "إلى نص ولا يتم حفظه.",
+    "Listening to your question...": "بسمع سؤالك...",
+    "The recording is empty. Please try again.": "التسجيل فاضي. جرّب تاني.",
+    "The recording is too long. Please ask a shorter question.": "التسجيل طويل. اسأل سؤال أقصر.",
+    "Could not understand the recording. Please try again or type your question.":
+        "معرفتش أفهم التسجيل. جرّب تاني أو اكتب سؤالك.",
+    "Could not hear a question. Please speak closer to the microphone or type it.":
+        "مسمعتش سؤال. قرّب من الميكروفون أو اكتب سؤالك.",
 })
 
 # The speaker buttons are always hidden unless "Read text aloud" is on (they stay in the page after it is turned off)
@@ -77,7 +89,7 @@ READ_JS = """
 (function () {
   window.__aecLang = "%LANG%";
   if (window.__aecRead) { window.__aecRead(); return; }
-  var SEL = '[data-testid="stMetric"], [data-testid="stAlert"], div[class*="st-key-card"]';
+  var SEL = '[data-testid="stMetric"], [data-testid="stAlert"], div[class*="st-key-card"], [data-testid="stChatMessage"]';
   function voiceFor(lang) {
     var vs = speechSynthesis.getVoices(), p = lang.slice(0, 2);
     return vs.find(function (v) { return v.lang === lang; }) || vs.find(function (v) { return v.lang.slice(0, 2) === p; }) || null;
@@ -148,6 +160,31 @@ def apply(mode="Dark"):
     st.html(f"<style>{page_css(options, mode)}</style>")
     if "read" in options:
         st.html(read_js("ar" if is_ar() else "en"), unsafe_allow_javascript=True)
+
+
+# Meter assistant: every answer gets a speaker button, even when "Read text aloud" is off
+CHAT_CSS = ('[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) > .aec-say '
+            "{ display: inline-flex; }\n"
+            '[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) { padding-inline-end: 46px; }\n')
+
+# After a question asked by voice: read the newest answer aloud by itself (the user has just used the page, so the
+# browser lets it speak). The number makes Streamlit run it once for each new answer.
+SPEAK_LAST_JS = """
+<script>
+setTimeout(function () {  // %N%
+  var b = Array.from(document.querySelectorAll('[data-testid="stChatMessage"] > .aec-say')).pop();
+  if (b && !b.classList.contains("on")) b.click();
+}, 900);
+</script>
+"""
+
+
+def chat_voice(speak_last=None):
+    """Speaker buttons on the assistant's answers; speak_last (a number) also reads the newest answer aloud."""
+    st.html(f"<style>{CHAT_CSS}</style>")
+    st.html(read_js("ar" if is_ar() else "en"), unsafe_allow_javascript=True)
+    if speak_last is not None:
+        st.html(SPEAK_LAST_JS.replace("%N%", str(speak_last)), unsafe_allow_javascript=True)
 
 
 def _pills(key, on_change=None):
