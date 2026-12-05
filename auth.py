@@ -162,7 +162,8 @@ def logout():
 
 def login_page(title, subtitle, logo=None):
     _, mid, _ = st.columns([1, 2, 1])
-    with mid:
+    # a card (theme.py st-key-card style): the moving house behind it can never cover the text, in any language
+    with mid.container(key="card_login"):
         language_switch()
         if logo:
             st.image(logo, width=64)
