@@ -1,0 +1,28 @@
+# Works out the phone app's Bill, Insights and More numbers every hour (app_summary.py) and saves them in Supabase.
+# Uses the same secrets as the reports: SUPABASE_URL, SUPABASE_KEY. Run it by hand: Actions tab -> App summary -> Run workflow.
+name: App summary
+
+on:
+  schedule:
+    - cron: "7 * * * *"  # every hour at :07 (GitHub can start a few minutes late)
+  workflow_dispatch:
+
+concurrency:
+  group: app-summary
+  cancel-in-progress: true
+
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python app_summary.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
