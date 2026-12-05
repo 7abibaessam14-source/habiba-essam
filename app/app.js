@@ -99,6 +99,9 @@
     now: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3L4 14h7l-1 7 9-11h-7l1-7z"/></svg>',
     alerts: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg>',
     save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2"/><path d="M11 9l-2 3h3l-2 3"/></svg>',
+    bill: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>',
+    insights: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>',
+    more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
   };
 
   // ---------- data ----------
@@ -119,7 +122,7 @@
   }
 
   async function load() {
-    await loadWeather();
+    await Promise.all([loadWeather(), loadSummary()]);
     if (DEMO) { data = demoData(); return; }
     const since = (h) => new Date(Date.now() - h * 3600000).toISOString();
     try {
@@ -434,7 +437,8 @@
         ${SR ? `<button class="btn" data-act="mic" style="width:auto;padding:10px 16px" aria-label="Speak">${listening ? "…" : "🎤"}</button>` : ""}
         <input id="ask" placeholder="${ar ? "مثلًا: كام التيار دلوقتي؟" : "e.g. How much current now?"}" dir="auto"
           style="flex:1;min-width:0;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel);font-size:16px">
-        <button class="btn ghost" data-act="ask" style="width:auto;padding:10px 14px">${ar ? "اسأل" : "Ask"}</button></div>
+        <button class="btn ghost" data-act="ask" style="width:auto;padding:10px 14px">${ar ? "اسأل" : "Ask"}</button>
+        ${DEMO ? "" : `<button class="btn ghost" data-act="photo" style="width:auto;padding:10px 12px" aria-label="${ar ? "صورة العداد" : "Meter photo"}">📷</button>`}</div>
       ${answer ? `<div style="margin-top:12px" dir="auto"><div class="lbl small">${esc(answer.q)}</div><div style="margin-top:4px">${esc(answer.a)}</div></div>` : ""}
       ${SR ? "" : `<div class="lbl small" style="margin-top:8px">${ar ? "المتصفح ده مش بيدعم الصوت؛ اكتب سؤالك." : "Voice is not supported in this browser; type your question."}</div>`}</div>`;
   }
@@ -495,12 +499,47 @@
       speechSynthesis.speak(u);
     } catch (e) { /* no voice: the answer is still shown */ }
   }
+  // the smart answer: the Supabase Edge Function "ask" (Groq, same AI as the website's Meter assistant). The Groq key
+  // stays in Supabase, never in the app. Lamp commands stay here (they need the owner's rights), and when the function
+  // cannot be reached the simple answers above are used, so the card always answers.
+  const LAMP_WORDS = ["lamp", "light", "لمبة", "النور", "اللمبه"];
+  let chat = [];
+  async function smartReply(q) {
+    if (DEMO || !sb || has(q.toLowerCase(), LAMP_WORDS)) return null;
+    try {
+      const { data: d, error } = await sb.functions.invoke("ask", { body: { question: q, lang: voiceLang(), history: chat.slice(-6) } });
+      if (error || !d || !d.answer) return null;
+      chat.push({ role: "user", content: q }, { role: "assistant", content: d.answer });
+      return d.answer;
+    } catch (e) { return null; }
+  }
   async function ask(q) {
     q = (q || "").trim();
     if (!q) return;
     answer = { q, a: "…" };
     render();
-    answer = { q, a: await reply(q) };
+    answer = { q, a: (await smartReply(q)) || (await reply(q)) };
+    render();
+    speak(answer.a);
+  }
+  async function readPhoto(file) {
+    const ar = voiceLang() === "ar";
+    answer = { q: ar ? "📷 صورة العداد" : "📷 Meter photo", a: "…" };
+    render();
+    try {
+      const img = await createImageBitmap(file);
+      const s = Math.min(1, 1280 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      const photo = c.toDataURL("image/jpeg", 0.85).split(",")[1];
+      const { data: d, error } = await sb.functions.invoke("ask", { body: { photo, lang: voiceLang() } });
+      if (error || !d) throw new Error("no answer");
+      const a = d.reading != null ? `${ar ? "القراءة" : "Reading"}: ${d.reading} kWh. ${d.answer}` : d.answer;
+      answer.a = a;
+    } catch (e) {
+      answer.a = ar ? "معرفتش أقرا الصورة دلوقتي. جرّب تاني أو استخدم صفحة مساعد العداد في الموقع." : "I could not read the photo right now. Try again, or use the Meter assistant page on the website.";
+    }
     render();
     speak(answer.a);
   }
@@ -516,26 +555,262 @@
     rec.start();
   }
 
+  // ---------- Bill, Insights and More: numbers worked out every hour by app_summary.py (GitHub Actions) ----------
+  // The app cannot run Python or the trained model, so it shows the results the job saved in the table app_summary:
+  // the same code as the website, so the numbers match.
+  let summary = null, summaryAt = 0, summaryErr = null, userEmail = "";
+  async function loadSummary(force) {
+    if (DEMO) { summary = demoSummary(); summaryErr = null; return; }
+    if (!force && Date.now() - summaryAt < 300000) return; // the job runs once an hour: every 5 minutes is plenty
+    summaryAt = Date.now();
+    try {
+      const { data: d, error } = await sb.from("app_summary").select("data,updated_at").eq("id", "home").maybeSingle();
+      if (error) summaryErr = /does not exist|relation|schema cache/i.test(error.message) ? "The app_summary table is not set up yet (app_summary_setup.sql)." : error.message;
+      else if (!d) summaryErr = "No numbers yet: the hourly job has not run.";
+      else { summary = d.data; summaryErr = null; }
+    } catch (e) { summaryErr = "No internet connection."; }
+  }
+  function demoSummary() {
+    const now = new Date().toISOString();
+    return {
+      updated_at: now,
+      bill: { month: "December 2026", as_of: "05 Dec", remaining_days: 26, used_kwh: 160, used_egp: 152, projected_kwh: 981.3,
+        projected_egp: 1898, low_egp: 1816, high_egp: 1985, prev_egp: 1745, budget_egp: 500, over_budget_egp: 1398,
+        tiers: [[50, 0.68], [100, 0.98], [200, 1.15], [350, 1.73], [650, 2.14], [1000, 2.41], [null, 2.74]].map(([u, p]) => ({ upto: u, price: p })),
+        tier_index: 5, price_now: 2.41, next_tier: { at_kwh: 1000, price: 2.74 }, co2_kg: 442, daily_kwh: [29.3, 39.1, 24.7, 28.5, 38.5],
+        tips: [{ kind: "warn", text: "Your use on 05 Dec was 24% higher than your usual day (38.5 kWh vs 31.0 kWh)." },
+               { kind: "warn", text: "You are close to the next price tier: after 1,000 kWh each kWh costs 2.74 EGP." },
+               { kind: "info", text: "Your busiest hour is around 20:00. Moving washing or water heating away from that hour spreads the load." }] },
+      forecast: { today_kwh: 38.5, today_egp: 74, tomorrow_kwh: 36.3, tomorrow_egp: 70, change: -0.057, trend: "lower",
+        headline: "The next 24 hours should use 33.9 kWh, 23% more than the last 24 hours (27.6 kWh).",
+        reasons: ["It is mostly a weekend day (Sunday). In this home weekend days use 23% more than weekdays on average.",
+                  "The same 24 hours last week used 27.5 kWh.", "The busiest hour should be around 20:00 (2.70 kWh in that hour).",
+                  "The model relies most on the use one hour before and the time of day (50% and 10% of its decisions)."],
+        hourly_kwh: [1.0, 0.6, 0.5, 0.4, 0.4, 0.5, 0.7, 0.9, 1.5, 1.6, 1.8, 2.1, 2.3, 2.1, 2.0, 1.8, 1.8, 2.0, 2.3, 2.6, 2.7, 2.3, 1.5, 0.8] },
+      sensor: { available: true, demo: true, on_now: ["Lamp (12 V 21 W)"],
+        usage: [{ device: "Lamp (12 V 21 W)", times_on: 15, hours_on: 78, energy_wh: 1638 }, { device: "Fan (12 V)", times_on: 28, hours_on: 84, energy_wh: 252 },
+                { device: "LED strip", times_on: 14, hours_on: 42, energy_wh: 226.8 }],
+        anomalies: [{ time: now, kind: "on at night", message: "1.75 A was on at 03:00 at night for 60 min. Left on by mistake?" }],
+        maintenance: [{ device: "Fan (12 V)", days: 14, level_a: 0.27, status: "check", message: "Draws 34% more current per month than when it started. A tired motor or a failing part? Check or clean it." },
+                      { device: "Lamp (12 V 21 W)", days: 14, level_a: 1.75, status: "ok", message: "Its current is steady." }],
+        occupancy: { state: "home", message: "Someone is probably home: a device was switched 12 min ago." } },
+      research: { appliances: [{ name: "Other (not sub-metered)", kwh: 74.1, share: 0.555 }, { name: "Water heater & AC", kwh: 47.7, share: 0.358 },
+                               { name: "Laundry", kwh: 8.3, share: 0.062 }, { name: "Kitchen", kwh: 3.3, share: 0.025 }],
+        analytics: { years: "2006-2010", avg_day_kwh: 28.7, weekday_kwh: 24.8, weekend_kwh: 29.6, busiest_hour: 20, quietest_hour: 4,
+          by_hour_kwh: [0.66, 0.54, 0.48, 0.45, 0.44, 0.45, 0.79, 1.5, 1.46, 1.33, 1.26, 1.25, 1.21, 1.15, 1.08, 0.99, 0.95, 1.06, 1.33, 1.73, 1.9, 1.88, 1.41, 0.9],
+          months: [{ month: "Sep 2010", kwh: 607 }, { month: "Oct 2010", kwh: 866 }, { month: "Nov 2010", kwh: 743 }] },
+        anomalies: { checked_hours: 6688, found: 65, share: 0.0097, top: [{ time: "21 Feb 2010 11:00", kwh: 5.09, expected: 1.4 }, { time: "20 Nov 2010 18:00", kwh: 5.63, expected: 2.19 }] },
+        model: { best: "XGBoost", top_inputs: [{ name: "lag_1", share: 0.5 }, { name: "hour", share: 0.1 }] } },
+      pipeline: { conclusion: "success", updated_at: now },
+      report_preview: "⚡ *AmperEC – Daily report*\nToday: *38.5 kWh* ≈ 74 EGP\n📉 Tomorrow: 36.3 kWh, LOWER than today by 6%\n🧾 December: expected 1,898 EGP",
+    };
+  }
+  function n0(x) { return x == null ? "—" : Math.round(x).toLocaleString("en-US"); }
+  function n1(x) { return x == null ? "—" : Number(x).toFixed(1); }
+  function pct(x) { return x == null ? "—" : Math.round(x * 100) + "%"; }
+  function updatedLine() {
+    if (!summary || !summary.updated_at) return "";
+    const s = (Date.now() - new Date(summary.updated_at).getTime()) / 1000;
+    return `<p class="small muted center" style="margin:4px 0 12px">Updated ${ago(s)} · worked out by the same code as the website${s > 3 * 3600 ? " · the hourly job may be late" : ""}</p>`;
+  }
+  function noSummary() {
+    return `<div class="card empty">${esc(summaryErr || "Loading…")}</div>`;
+  }
+  function bars(values, opts) {
+    const v = (values || []).map((x) => Number(x) || 0);
+    if (!v.length) return "";
+    const W = 320, H = 90, gap = 2, bw = (W - gap * (v.length - 1)) / v.length, max = Math.max(...v, 1e-9);
+    const hi = opts && opts.highlight;
+    return `<svg class="bars" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${v.map((x, i) =>
+      `<rect x="${(i * (bw + gap)).toFixed(1)}" y="${(H - H * x / max).toFixed(1)}" width="${bw.toFixed(1)}" height="${(H * x / max).toFixed(1)}" rx="2"
+        fill="var(--accent)" opacity="${hi == null || hi === i ? 1 : 0.45}"/>`).join("")}</svg>
+      ${opts && opts.labels ? `<div class="row small muted">${opts.labels.map((l) => `<span>${esc(l)}</span>`).join("")}</div>` : ""}`;
+  }
+  const TIP_ICON = { warn: "⚠️", good: "✅", info: "💡" };
+  const INPUT_WORDS = { hour: "the time of day", dayofweek: "the day of the week", month: "the month", is_weekend: "weekend or not",
+    lag_1: "the use one hour before", lag_2: "the use two hours before", lag_24: "the same hour yesterday", lag_168: "the same hour last week",
+    roll_mean_24: "the last 24 hours' average", roll_std_24: "how much use changed lately", temp: "the temperature" };  // like explain.py
+
+  function screenBill() {
+    let html = `<div class="head"><h1>Bill</h1></div>`;
+    if (!summary) return html + noSummary();
+    const b = summary.bill;
+    html += `<div class="card center"><div class="lbl">${esc(b.month)} · expected at month end</div>
+      <div class="big" style="font-size:46px">${n0(b.projected_egp)} <span style="font-size:20px">EGP</span></div>
+      <div class="lbl">between ${n0(b.low_egp)} and ${n0(b.high_egp)} EGP · about ${n0(b.projected_kwh)} kWh</div></div>`;
+    if (b.budget_egp) {
+      html += b.over_budget_egp > 0
+        ? `<div class="card alertcard"><div class="t">${n0(b.over_budget_egp)} EGP over your budget</div><div class="lbl">Budget ${n0(b.budget_egp)} EGP a month</div></div>`
+        : `<div class="card"><div style="color:var(--ok);font-weight:600">On track: ${n0(-b.over_budget_egp)} EGP under your budget</div><div class="lbl">Budget ${n0(b.budget_egp)} EGP a month</div></div>`;
+    }
+    html += `<div class="grid2" style="margin-bottom:12px"><div class="card"><div class="lbl">So far (to ${esc(b.as_of)})</div><div class="mid">${n0(b.used_egp)} EGP</div><div class="lbl">${n0(b.used_kwh)} kWh</div></div>
+      <div class="card"><div class="lbl">Last month</div><div class="mid">${b.prev_egp == null ? "—" : n0(b.prev_egp) + " EGP"}</div><div class="lbl">${b.remaining_days} days left this month</div></div></div>`;
+    html += `<div class="card"><div class="lbl" style="margin-bottom:8px">Price tier (EGP per kWh)</div><div class="tiers">${b.tiers.map((t, i) =>
+      `<div class="${i === b.tier_index ? "on" : ""}"><b>${t.price.toFixed(2)}</b><span>${t.upto == null ? ">1000" : "≤" + t.upto}</span></div>`).join("")}</div>
+      <div class="lbl" style="margin-top:8px">Each extra kWh now costs ${Number(b.price_now).toFixed(2)} EGP${b.next_tier ? ` · after ${n0(b.next_tier.at_kwh)} kWh it is ${Number(b.next_tier.price).toFixed(2)} EGP` : ""}.</div></div>`;
+    html += `<div class="card"><div class="lbl" style="margin-bottom:8px">kWh per day this month</div>${bars(b.daily_kwh)}</div>`;
+    html += `<div class="card row"><span>🌍 Carbon this month</span><span class="mid">${n0(b.co2_kg)} kg CO₂</span></div>`;
+    if (b.tips && b.tips.length) html += `<div class="card"><div class="lbl" style="margin-bottom:4px">Tips</div>${b.tips.map((t) =>
+      `<div class="small" style="margin:8px 0;display:flex;gap:8px"><span>${TIP_ICON[t.kind] || "💡"}</span><span>${esc(t.text)}</span></div>`).join("")}</div>`;
+    html += `<p class="small muted center" style="margin:0">Estimate with the Egyptian tiers (Aug 2026). Real bills can add fees.</p>`;
+    return html + updatedLine();
+  }
+
+  const OCC_ICON = { home: "🏠", away: "🚪", forgotten: "💡", unknown: "❔" };
+  function screenInsights() {
+    let html = `<div class="head"><h1>Insights</h1></div>`;
+    if (!summary) return html + noSummary();
+    const f = summary.forecast, s = summary.sensor;
+    const word = { higher: "higher than today", lower: "lower than today", "about the same": "about the same as today" }[f.trend] || "";
+    html += `<div class="card"><div class="lbl">Tomorrow (forecast)</div><div class="mid">${n1(f.tomorrow_kwh)} kWh <span class="muted" style="font-size:16px">≈ ${n0(f.tomorrow_egp)} EGP</span></div>
+      <div class="lbl">${esc(word)} (${f.change > 0 ? "+" : ""}${pct(f.change)}) · today ${n1(f.today_kwh)} kWh</div>
+      <div style="margin:10px 0 4px">${bars(f.hourly_kwh, { labels: ["00:00", "12:00", "23:00"] })}</div>
+      <div class="small" style="margin-top:10px;font-weight:500">${esc(f.headline)}</div>
+      ${(f.reasons || []).map((r) => `<div class="small muted" style="margin:6px 0;display:flex;gap:8px"><span>•</span><span>${esc(r)}</span></div>`).join("")}</div>`;
+    html += `<div class="head" style="margin:20px 0 10px"><h1 style="font-size:19px">Smart analysis (AI)</h1>${s && s.demo ? '<span class="pill">sample data</span>' : ""}</div>`;
+    if (!s || !s.available) return html + `<div class="card empty">${esc((s && s.reason) || "No sensor readings yet.")}</div>` + updatedLine();
+    html += `<div class="card"><div class="row"><span>${OCC_ICON[s.occupancy.state] || "❔"} Home or away</span><span class="pill">${esc(s.occupancy.state)}</span></div>
+      <div class="lbl" style="margin-top:6px">${esc(s.occupancy.message)}</div></div>`;
+    html += `<div class="card"><div class="lbl">On now: ${s.on_now.length ? esc(s.on_now.join(", ")) : "nothing recognised"}</div>
+      ${s.usage.map((u) => `<div class="field"><span>${esc(u.device)}</span><span class="small muted">${u.times_on}× · ${n1(u.hours_on)} h · ${n0(u.energy_wh)} Wh</span></div>`).join("")}
+      <div class="lbl small" style="margin-top:6px">Device recognition from the size of each current jump (last 14 days).</div></div>`;
+    html += `<div class="card"><div class="lbl" style="margin-bottom:4px">Maintenance</div>${s.maintenance.length ? s.maintenance.map((m) =>
+      `<div class="small" style="margin:8px 0;display:flex;gap:8px"><span>${{ ok: "✅", check: "🛠️", learning: "⏳" }[m.status] || "•"}</span><span><b>${esc(m.device)}</b> · ${esc(m.message)}</span></div>`).join("")
+      : '<div class="small muted">Not enough use yet.</div>'}</div>`;
+    html += `<div class="card"><div class="lbl" style="margin-bottom:4px">Anomalies</div>${s.anomalies.length ? s.anomalies.slice(0, 4).map((a) =>
+      `<div class="small" style="margin:8px 0;display:flex;gap:8px"><span>⚠️</span><span><b>${esc(a.kind)}</b> · ${esc(a.message)}</span></div>`).join("")
+      : '<div class="small" style="color:var(--ok)">Nothing unusual found.</div>'}</div>`;
+    return html + updatedLine();
+  }
+
+  // ---------- More: accessibility, reports, the research pages, the pipeline and the project ----------
+  const A11Y = [["big", "🔠 Bigger text"], ["contrast", "🌓 Stronger colors"], ["simple", "✨ Simple view"], ["read", "🔊 Read aloud"]];
+  function a11yOn() { try { const v = JSON.parse(store("amperec_a11y") || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+  function applyA11y() { const on = a11yOn(); A11Y.forEach(([k]) => document.documentElement.classList.toggle("a11y-" + k, on.includes(k))); }
+  function a11yCard() {
+    const on = a11yOn();
+    return `<div class="card"><div class="lbl" style="margin-bottom:10px">Accessibility (this phone)</div><div class="chips">${A11Y.map(([k, n]) =>
+      `<button class="chip ${on.includes(k) ? "sel" : ""}" data-a11y="${k}" aria-pressed="${on.includes(k)}">${n}</button>`).join("")}</div>
+      <div class="lbl small" style="margin-top:8px">Read aloud adds a 🔊 button to every card.</div></div>`;
+  }
+  function addSpeakers() {
+    if (!a11yOn().includes("read")) return;
+    app.querySelectorAll(".screen .card").forEach((c) => {
+      if (c.querySelector("input,select,textarea,.say")) return;
+      const b = document.createElement("button");
+      b.className = "say"; b.dataset.say = "1"; b.textContent = "🔊"; b.setAttribute("aria-label", "Read aloud");
+      c.classList.add("has-say"); c.appendChild(b);
+    });
+  }
+
+  const FREQS = ["Daily", "Weekly", "Monthly"], CHANNELS = ["Gmail", "WhatsApp", "SMS"];
+  let rep = null, repLoaded = false, repSaved = false;
+  async function loadReport() {
+    if (repLoaded) return;
+    repLoaded = true;
+    rep = { frequency: "Daily", channels: [], phone: "", whatsapp_apikey: "", language: "en", city: cityName() };
+    if (DEMO || !userEmail) return;
+    try {
+      const { data: d } = await sb.from("report_subscriptions").select("data").eq("username", "app:" + userEmail.toLowerCase()).maybeSingle();
+      if (d && d.data) { rep = { ...rep, ...d.data }; repSaved = true; }
+    } catch (e) { /* keep the empty choice */ }
+  }
+  function reportCard() {
+    if (!rep) return "";
+    const ch = rep.channels || [];
+    const seg = (key, items, names) => `<div class="seg" style="margin:6px 0 10px">${items.map((v, i) =>
+      `<button data-rep="${key}" data-v="${v}" class="${rep[key] === v ? "sel" : ""}">${names ? names[i] : v}</button>`).join("")}</div>`;
+    return `<div class="card"><div class="lbl">Energy report by Gmail, WhatsApp or SMS</div>
+      ${seg("frequency", FREQS)}
+      <div class="chips" style="margin-bottom:10px">${CHANNELS.map((c) => `<button class="chip ${ch.includes(c) ? "sel" : ""}" data-repch="${c}">${c}</button>`).join("")}</div>
+      ${seg("language", ["en", "ar"], ["English", "العربية"])}
+      <div class="lbl">Gmail: ${esc(userEmail || "your sign-in email")}</div>
+      <input class="txt" id="rep_phone" type="tel" placeholder="Phone with country code (+20…)" value="${esc(rep.phone || "")}" style="margin-top:8px">
+      <input class="txt" id="rep_wakey" type="password" placeholder="WhatsApp key (CallMeBot)" value="${esc(rep.whatsapp_apikey || "")}" style="margin-top:8px">
+      <div class="lbl small" style="margin-top:6px">Sent every evening at about 8 PM (Cairo). Weekly: Saturdays. Monthly: the 1st.</div>
+      <div class="grid2" style="margin-top:10px"><button class="btn" data-act="repsave">Save</button><button class="btn ghost" data-act="repdel" ${repSaved ? "" : "disabled"}>Stop reports</button></div>
+      ${summary && summary.report_preview ? `<div class="lbl" style="margin-top:12px">Preview (WhatsApp)</div><pre class="preview">${esc(summary.report_preview)}</pre>` : ""}</div>`;
+  }
+  async function saveReport(remove) {
+    const ph = document.getElementById("rep_phone"), wk = document.getElementById("rep_wakey");
+    if (ph) rep.phone = ph.value.trim();
+    if (wk) rep.whatsapp_apikey = wk.value.trim();
+    if (!remove) {
+      if (!rep.channels.length) return "Pick at least one: Gmail, WhatsApp or SMS.";
+      if ((rep.channels.includes("WhatsApp") || rep.channels.includes("SMS")) && !/^\+\d{8,15}$/.test(rep.phone)) return "Write the phone with the country code, like +201001234567.";
+      if (rep.channels.includes("WhatsApp") && !rep.whatsapp_apikey) return "WhatsApp needs your CallMeBot key.";
+    }
+    if (DEMO) { repSaved = !remove; return remove ? "Reports stopped (demo)." : "Saved (demo)."; }
+    const username = "app:" + userEmail.toLowerCase();
+    const budget = summary && summary.bill ? summary.bill.budget_egp : null;
+    const q = remove ? sb.from("report_subscriptions").delete().eq("username", username)
+      : sb.from("report_subscriptions").upsert({ username, data: { ...rep, email: userEmail, budget, city: rep.city || cityName() }, saved: new Date().toISOString() }, { onConflict: "username" });
+    const { error } = await q;
+    if (error) return "Not saved: " + error.message;
+    repSaved = !remove;
+    return remove ? "Reports stopped." : `Saved: ${rep.frequency.toLowerCase()} report by ${rep.channels.join(", ")}.`;
+  }
+
+  function screenMore() {
+    let html = `<div class="head"><h1>More</h1></div>` + a11yCard() + reportCard();
+    if (!summary) return html + noSummary() + aboutCard();
+    const r = summary.research, a = r.analytics;
+    html += `<div class="head" style="margin:20px 0 10px"><h1 style="font-size:19px">Research data (UCI home, ${esc(a.years)})</h1></div>`;
+    if (r.appliances.length) html += `<div class="card"><div class="lbl" style="margin-bottom:6px">Where the energy goes this month</div>${r.appliances.map((x) =>
+      `<div style="margin:8px 0"><div class="row small"><span>${esc(x.name)}</span><span>${pct(x.share)} · ${n1(x.kwh)} kWh</span></div>
+       <div class="meter"><div style="width:${Math.round(x.share * 100)}%"></div></div></div>`).join("")}</div>`;
+    html += `<div class="card"><div class="lbl" style="margin-bottom:6px">Analytics</div>
+      <div class="grid3"><div><div class="mid">${n1(a.avg_day_kwh)}</div><div class="lbl small">kWh a day</div></div>
+      <div><div class="mid">${n1(a.weekday_kwh)}</div><div class="lbl small">weekday</div></div><div><div class="mid">${n1(a.weekend_kwh)}</div><div class="lbl small">weekend</div></div></div>
+      <div class="lbl" style="margin:10px 0 6px">Average use by hour · busiest ${String(a.busiest_hour).padStart(2, "0")}:00</div>
+      ${bars(a.by_hour_kwh, { highlight: a.busiest_hour, labels: ["00:00", "12:00", "23:00"] })}
+      ${a.months.length ? `<div class="lbl" style="margin-top:10px">Last months: ${a.months.slice(-3).map((m) => `${esc(m.month)} ${n0(m.kwh)} kWh`).join(" · ")}</div>` : ""}</div>`;
+    const an = r.anomalies;
+    html += `<div class="card"><div class="lbl">Anomalies (hours the model did not expect)</div>
+      <div class="mid" style="margin:4px 0">${n0(an.found)} <span class="muted" style="font-size:15px">of ${n0(an.checked_hours)} unseen hours (${(an.share * 100).toFixed(1)}%)</span></div>
+      ${an.top.slice(0, 3).map((t) => `<div class="small muted" style="margin:4px 0">${esc(t.time)}: ${t.kwh} kWh, expected ${t.expected}</div>`).join("")}</div>`;
+    html += `<div class="card"><div class="lbl">Forecast model</div><div class="mid" style="margin:4px 0">${esc(r.model.best)}</div>
+      <div class="lbl small">Relies most on: ${r.model.top_inputs.map((t) => `${esc(INPUT_WORDS[t.name] || t.name)} ${pct(t.share)}`).join(", ")}</div></div>`;
+    if (isAdmin) {
+      const p = summary.pipeline || {};
+      const okp = p.conclusion === "success";
+      html += `<div class="card row"><span>Data pipeline (weekly)</span><span class="pill" style="color:${p.conclusion ? (okp ? "var(--ok)" : "var(--danger)") : "var(--ink2)"}">
+        ${p.conclusion ? (okp ? "✅ last run OK" : "❌ " + esc(p.conclusion)) : "unknown"}${p.updated_at ? " · " + new Date(p.updated_at).toLocaleDateString([], { day: "numeric", month: "short" }) : ""}</span></div>`;
+    }
+    return html + aboutCard() + updatedLine();
+  }
+  function aboutCard() {
+    return `<div class="card"><div class="lbl" style="margin-bottom:6px">About AmperEC</div>
+      <div class="small" style="line-height:1.5">Smart electrical consumption: an ESP32 + ACS712 sensor measures the current, the cloud
+      (Supabase) keeps the readings, machine learning (Random Forest / XGBoost) forecasts use and the bill, and AI finds devices,
+      anomalies and maintenance needs. Graduation project by Habiba Essam, supervised by Dr. Ahmed Hagag.</div>
+      <div class="lbl small" style="margin-top:8px">The full website: smart-energy-habiba.streamlit.app</div></div>`;
+  }
+
   function colorCard() {
     return `<div class="card"><div class="lbl" style="margin-bottom:10px">App color</div><div class="swatches">
       ${Object.keys(COLORS).map((n) => `<button class="swatch ${n === colorName() ? "sel" : ""}" data-color="${n}" aria-label="${n}" style="background:${COLORS[n][0]}"></button>`).join("")}
       </div></div>`;
   }
 
+  const SCREENS = { now: () => screenNow(), bill: () => screenBill(), insights: () => screenInsights(), alerts: () => screenAlerts(),
+                    save: () => screenSave(), more: () => screenMore() };
   function render() {
-    const body = tab === "now" ? screenNow() : tab === "alerts" ? screenAlerts() : screenSave();
+    const body = (SCREENS[tab] || SCREENS.now)();
     app.innerHTML = `${DEMO ? '<div class="demo">DEMO</div>' : ""}<div class="screen">${body}</div>
       <nav class="tabs"><div class="in">
-      ${[["now", "Now"], ["alerts", "Alerts"], ["save", "Power save"]].map(([k, n]) =>
+      ${[["now", "Now"], ["bill", "Bill"], ["insights", "Insights"], ["alerts", "Alerts"], ["save", "Power save"], ["more", "More"]].map(([k, n]) =>
         `<button class="${tab === k ? "sel" : ""}" data-tab="${k}">${ICONS[k]}<span>${n}</span></button>`).join("")}
       </div></nav>`;
+    addSpeakers();
   }
 
   async function refresh() {
     await load();
     if (document.querySelector(".login")) return; // signed out meanwhile
-    const focused = document.activeElement && document.activeElement.id;
-    if (focused === "citysel" || focused === "ask" || listening) return; // do not interrupt a list, typing or listening
+    const el = document.activeElement;
+    if ((el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) || listening) return; // do not interrupt a list, typing or listening
+    if (window.speechSynthesis && window.speechSynthesis.speaking) return; // do not cut off a card that is being read aloud
     render();
   }
 
@@ -545,6 +820,25 @@
     if (!b) return;
     if (b.dataset.tab) { tab = b.dataset.tab; if (tab !== "save") draft = null; render(); window.scrollTo(0, 0); return; }
     if (b.dataset.color) { setColor(b.dataset.color); render(); return; }
+    if (b.dataset.a11y) {
+      const on = a11yOn(), k = b.dataset.a11y;
+      store("amperec_a11y", JSON.stringify(on.includes(k) ? on.filter((x) => x !== k) : [...on, k]));
+      applyA11y(); render(); return;
+    }
+    if (b.dataset.say) {
+      const card = b.closest(".card");
+      if (window.speechSynthesis && window.speechSynthesis.speaking) { window.speechSynthesis.cancel(); return; }
+      const copy = card.cloneNode(true);
+      copy.querySelectorAll(".say, svg").forEach((n) => n.remove());
+      speak(copy.innerText.replace(/\s+/g, " ").trim());
+      return;
+    }
+    if (b.dataset.rep) { rep[b.dataset.rep] = b.dataset.v; render(); return; }
+    if (b.dataset.repch) {
+      const c = b.dataset.repch;
+      rep.channels = rep.channels.includes(c) ? rep.channels.filter((x) => x !== c) : [...rep.channels, c];
+      render(); return;
+    }
     if (b.dataset.step) {
       const k = b.dataset.step, lim = { limit_a: [0.5, 30], after_min: [1, 1440], warn_s: [10, 600], lamp_w: [1, 5000] }[k];
       draft[k] = Math.min(lim[1], Math.max(lim[0], Math.round((Number(draft[k]) + Number(b.dataset.d)) * 10) / 10));
@@ -559,6 +853,7 @@
     }
     const act = b.dataset.act;
     if (act === "mic") { listen(); return; }
+    if (act === "photo") { photoInput.value = ""; photoInput.click(); return; }
     if (act === "ask") { ask((document.getElementById("ask") || {}).value); return; }
     if (act === "voicelang") { store("amperec_voice", voiceLang() === "ar" ? "en" : "ar"); answer = null; render(); return; }
     if (act === "toggle") { draft.enabled = !draft.enabled; render(); return; }
@@ -583,7 +878,8 @@
       try { toast(await togglePush()); } catch (e) { toast("Notifications failed: " + (e.message || e)); }
       render();
     }
-    if (act === "logout") { await sb.auth.signOut(); showLogin(); }
+    if (act === "repsave" || act === "repdel") { toast(await saveReport(act === "repdel")); render(); return; }
+    if (act === "logout") { await sb.auth.signOut(); repLoaded = false; summary = null; summaryAt = 0; showLogin(); }
   });
 
   app.addEventListener("keydown", (ev) => {
@@ -638,15 +934,24 @@
     isAdmin = DEMO && !new URLSearchParams(location.search).has("viewer"); // ?demo&viewer shows the view-only screens
     if (!DEMO) {
       try { const { data: a } = await sb.rpc("is_app_admin"); isAdmin = a === true; } catch (e) { isAdmin = false; }
+      try { const { data: u } = await sb.auth.getUser(); userEmail = (u && u.user && u.user.email) || ""; } catch (e) { userEmail = ""; }
     }
-    await Promise.all([load(), checkPush()]);
-    if (new URLSearchParams(location.search).get("tab") === "alerts") tab = "alerts"; // opened from a notification
+    await Promise.all([load(), checkPush(), loadReport()]);
+    const want = new URLSearchParams(location.search).get("tab");
+    if (want && SCREENS[want]) tab = want; // opened from a notification (alerts) or a link
     render();
     clearInterval(timer);
     timer = setInterval(() => { if (!document.hidden) refresh(); }, 5000);
   }
 
+  // the meter-photo picker lives outside #app: the screen is redrawn every 5 s and must not remove it while it is open
+  const photoInput = document.createElement("input");
+  photoInput.type = "file"; photoInput.accept = "image/*"; photoInput.hidden = true;
+  photoInput.addEventListener("change", () => { const f = photoInput.files && photoInput.files[0]; if (f) readPhoto(f); });
+  document.body.appendChild(photoInput);
+
   setColor(colorName());
+  applyA11y();
   if (DEMO) { start(); }
   else if (!window.supabase || !CFG.url || !CFG.key) {
     app.innerHTML = '<div class="login"><div class="err">The app is not set up (config.js) or there is no internet.</div></div>';
