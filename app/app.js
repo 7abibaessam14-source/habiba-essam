@@ -60,10 +60,19 @@
     setTimeout(() => t.remove(), 2600);
   }
 
+  // Light mode needs darker accents so text in that color stays readable (the website's LIGHT_ACCENT, theme.py)
+  const LIGHT_ACCENT = { Teal: "#0A706A", Blue: "#1F5FBF", Red: "#C81E33", Lime: "#4A7300", Gold: "#935C00", Violet: "#5B37D6" };
+  const MODES = ["dark", "light", "auto"];
+  const lightQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+  function modeName() { const m = store("amperec_mode"); return MODES.includes(m) ? m : "dark"; }
+  function isLight() { const m = modeName(); return m === "light" || (m === "auto" && !!lightQuery && lightQuery.matches); }
   function setColor(name) {
-    const c = COLORS[name] || COLORS.Teal;
-    document.documentElement.style.setProperty("--accent", c[0]);
-    document.documentElement.style.setProperty("--accent2", c[1]);
+    const c = COLORS[name] || COLORS.Teal, light = isLight();
+    document.documentElement.classList.toggle("light", light);
+    document.documentElement.style.setProperty("--accent", light ? LIGHT_ACCENT[name] || c[0] : c[0]);
+    document.documentElement.style.setProperty("--accent2", light ? LIGHT_ACCENT[name] || c[1] : c[1]);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = light ? "#F2EEE8" : "#0A0E1A";
     store("amperec_color", name);
   }
   function colorName() { const n = store("amperec_color"); return COLORS[n] ? n : "Teal"; }
@@ -781,7 +790,7 @@
   }
 
   function screenMore() {
-    let html = `<div class="head"><h1>More</h1></div>` + a11yCard() + reportCard();
+    let html = `<div class="head"><h1>More</h1></div>` + colorCard() + a11yCard() + reportCard();
     if (!summary) return html + noSummary() + aboutCard();
     const r = summary.research, a = r.analytics;
     html += `<div class="head" style="margin:20px 0 10px"><h1 style="font-size:19px">Research data (UCI home, ${esc(a.years)})</h1></div>`;
@@ -817,7 +826,11 @@
   }
 
   function colorCard() {
-    return `<div class="card"><div class="lbl" style="margin-bottom:10px">App color</div><div class="swatches">
+    const m = modeName();
+    return `<div class="card"><div class="lbl" style="margin-bottom:8px">Appearance</div>
+      <div class="seg" style="margin-bottom:12px">${[["dark", "🌙 Dark"], ["light", "☀️ Light"], ["auto", "Auto"]].map(([k, n]) =>
+        `<button data-theme="${k}" class="${m === k ? "sel" : ""}">${n}</button>`).join("")}</div>
+      <div class="lbl" style="margin-bottom:10px">App color${m === "auto" ? " · Auto follows the phone's light / dark setting" : ""}</div><div class="swatches">
       ${Object.keys(COLORS).map((n) => `<button class="swatch ${n === colorName() ? "sel" : ""}" data-color="${n}" aria-label="${n}" style="background:${COLORS[n][0]}"></button>`).join("")}
       </div></div>`;
   }
@@ -849,6 +862,7 @@
     if (!b) return;
     if (b.dataset.tab) { tab = b.dataset.tab; if (tab !== "save") draft = null; render(); window.scrollTo(0, 0); return; }
     if (b.dataset.color) { setColor(b.dataset.color); render(); return; }
+    if (b.dataset.theme) { store("amperec_mode", b.dataset.theme); setColor(colorName()); render(); return; }
     if (b.dataset.a11y) {
       const on = a11yOn(), k = b.dataset.a11y;
       store("amperec_a11y", JSON.stringify(on.includes(k) ? on.filter((x) => x !== k) : [...on, k]));
@@ -981,6 +995,11 @@
 
   setColor(colorName());
   applyA11y();
+  // Auto: follow the phone when it switches between light and dark
+  if (lightQuery) {
+    const follow = () => { if (modeName() === "auto") { setColor(colorName()); if (!document.querySelector(".login")) render(); } };
+    if (lightQuery.addEventListener) lightQuery.addEventListener("change", follow); else if (lightQuery.addListener) lightQuery.addListener(follow);
+  }
   if (DEMO) { start(); }
   else if (!window.supabase || !CFG.url || !CFG.key) {
     app.innerHTML = '<div class="login"><div class="err">The app is not set up (config.js) or there is no internet.</div></div>';

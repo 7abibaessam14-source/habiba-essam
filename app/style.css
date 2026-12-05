@@ -10,9 +10,25 @@
   --accent: #3FE0D0;
   --accent2: #7CF29B;
   --on: #0A0E1A;
+  --tabbar: #0A0E1AF2;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
+/* Light mode (More / Power save -> Appearance): the website's Light colors; the accent is set darker in app.js */
+html.light {
+  --ground: #F2EEE8;
+  --panel: #FFFFFFCC;
+  --panel2: #17110F12;
+  --line: #17110F26;
+  --ink: #17110F;
+  --ink2: #4A403C;
+  --danger: #C62828;
+  --ok: #1E7F45;
+  --on: #FFFFFF;
+  --tabbar: #F2EEE8F2;
+  color-scheme: light;
+}
+html.light .alertcard { border-color: #C6282866; background: #C628280F; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--ground); color: var(--ink); font-family: "Outfit", system-ui, sans-serif; }
 body { min-height: 100vh; min-height: 100dvh; overscroll-behavior-y: none; }
@@ -62,7 +78,7 @@ button, input { font: inherit; color: inherit; }
 .swatch { width: 34px; height: 34px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; }
 .swatch.sel { border-color: var(--ink); }
 
-.tabs { position: fixed; left: 0; right: 0; bottom: 0; background: #0A0E1AF2; border-top: 1px solid var(--line);
+.tabs { position: fixed; left: 0; right: 0; bottom: 0; background: var(--tabbar); border-top: 1px solid var(--line);
         backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); padding-bottom: var(--safe-bottom); z-index: 5; }
 .tabs .in { max-width: 520px; margin: 0 auto; display: flex; }
 .tabs button { flex: 1; border: 0; background: none; padding: 10px 0 8px; color: var(--ink2); font-size: 12px; cursor: pointer;
@@ -108,6 +124,7 @@ button, input { font: inherit; color: inherit; }
 /* accessibility (More tab): chosen on this phone */
 .a11y-big .screen { zoom: 1.18; }
 .a11y-contrast { --panel: #000000; --panel2: #1C2233; --line: #FFFFFFB3; --ink: #FFFFFF; --ink2: #E8ECF4; }
+html.light.a11y-contrast { --panel: #FFFFFF; --panel2: #E4E0DA; --line: #17110F; --ink: #000000; --ink2: #17110F; }
 .a11y-simple .chart, .a11y-simple .bars { display: none; }
 .card.has-say { position: relative; padding-right: 52px; }
 .say { position: absolute; top: 10px; right: 10px; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line);
