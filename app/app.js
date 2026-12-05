@@ -323,6 +323,22 @@
                             rain: d.precipitation_probability_max ? d.precipitation_probability_max[i] : null, code: d.weather_code[i] };
     } catch (e) { wx = null; }
   }
+  // the weather right now (for "weather now?" in Ask AmperEC); fetched when asked, at most every 15 minutes
+  const WEATHER_WORDS = ["weather", "tomorrow", "hot", "cold", "temperature", "الطقس", "الجو", "بكرة", "بكره", "حر", "برد", "درجة الحرارة"];
+  let wxNow = null, wxNowAt = 0;
+  async function loadWeatherNow() {
+    const city = cityName();
+    if (DEMO) { wxNow = { city, temp: 31, feels: 33, code: 1 }; return; }
+    if (wxNow && wxNow.city === city && Date.now() - wxNowAt < 900000) return;
+    try {
+      const [lat, lon] = CITIES[city];
+      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&timezone=Africa%2FCairo` +
+        "&current=temperature_2m,apparent_temperature,weather_code");
+      const c = (await r.json()).current;
+      wxNow = { city, temp: c.temperature_2m, feels: c.apparent_temperature, code: c.weather_code };
+      wxNowAt = Date.now();
+    } catch (e) { wxNow = null; }
+  }
   function wxBand(w) {
     if (w.tmax >= 35) return "very_hot";
     if (w.tmax >= 30) return "hot";
@@ -457,11 +473,23 @@
       const e = await setLamp("on");
       return e ? (ar ? "معرفتش أبعت الأمر." : "I could not send that.") : (ar ? "تمام، هولّع لمبة 2 خلال 10 ثواني." : "OK, lamp 2 switches on within about 10 seconds.");
     }
-    if (has(q, ["weather", "tomorrow", "hot", "temperature", "الطقس", "الجو", "بكرة", "بكره", "حر"])) {
-      if (!wx) return ar ? "معرفتش أجيب طقس بكرة دلوقتي." : "I could not get tomorrow's weather right now.";
-      const t = wxTips(wx)[0];
-      return ar ? `بكرة في ${wx.city} العظمى ${Math.round(wx.tmax)} والصغرى ${Math.round(wx.tmin)} درجة. ${t}`
-                : `Tomorrow in ${wx.city}: high ${Math.round(wx.tmax)}, low ${Math.round(wx.tmin)} degrees. ${t}`;
+    if (has(q, WEATHER_WORDS)) {
+      // "tomorrow" -> tomorrow's forecast; anything else ("weather now", "is it hot?") -> the weather right now
+      if (has(q, ["tomorrow", "بكرة", "بكره"])) {
+        if (!wx) return ar ? "معرفتش أجيب طقس بكرة دلوقتي." : "I could not get tomorrow's weather right now.";
+        const t = wxTips(wx)[0];  // the tips are in English: the Arabic answer gives its own short tip
+        const tAr = wx.tmax >= 30 ? "خلي التكييف على 24 أو 25 درجة." : wx.tmax < 22 ? "مش محتاج تكييف بكرة." : "افتح الشبابيك وريّح التكييف.";
+        return ar ? `بكرة في ${wx.city} العظمى ${Math.round(wx.tmax)} والصغرى ${Math.round(wx.tmin)} درجة. ${tAr}`
+                  : `Tomorrow in ${wx.city}: high ${Math.round(wx.tmax)}, low ${Math.round(wx.tmin)} degrees. ${t}`;
+      }
+      await loadWeatherNow();
+      if (!wxNow) return ar ? "معرفتش أجيب الطقس دلوقتي." : "I could not get the weather right now.";
+      const sky = (SKY.find((x) => x[0].includes(wxNow.code)) || [[], "", ""])[2];
+      const tip = wxNow.temp >= 30 ? (ar ? " لو شغال تكييف، خليه على 24 أو 25 درجة." : " If the AC is on, keep it at 24-25°C.")
+                : wxNow.temp <= 15 ? (ar ? " الجو برد: شغّل السخان قبل ما تحتاجه بساعة بس." : " It is cold: turn the water heater on only an hour before you need it.") : "";
+      const later = wx ? (ar ? ` بكرة العظمى ${Math.round(wx.tmax)} والصغرى ${Math.round(wx.tmin)}.` : ` Tomorrow: high ${Math.round(wx.tmax)}, low ${Math.round(wx.tmin)}.`) : "";
+      return ar ? `دلوقتي في ${wxNow.city} ${Math.round(wxNow.temp)} درجة (الإحساس ${Math.round(wxNow.feels)}).${tip}${later}`
+                : `Now in ${wxNow.city}: ${Math.round(wxNow.temp)}°C, feels like ${Math.round(wxNow.feels)}°C${sky ? ", " + sky : ""}.${tip}${later}`;
     }
     if (has(q, ["power save", "saving", "توفير", "التوفير"])) {
       const s = powerState().state;
@@ -487,8 +515,8 @@
       return ar ? `التيار دلوقتي ${last.current_a.toFixed(2)} أمبير، يعني حوالي ${(last.current_a * VOLTS).toFixed(0)} وات.`
                 : `Right now the current is ${last.current_a.toFixed(2)} amps, about ${(last.current_a * VOLTS).toFixed(0)} watts.`;
     }
-    return ar ? "ممكن تسألني: كام التيار دلوقتي؟ استهلكت كام؟ الطقس بكرة؟ وضع التوفير؟ أو قول: اطفي اللمبة."
-              : "You can ask: how much current now? how much did I use? tomorrow's weather? power save? or say: turn off the lamp.";
+    return ar ? "ممكن تسألني: كام التيار دلوقتي؟ استهلكت كام؟ الطقس دلوقتي أو بكرة؟ وضع التوفير؟ أو قول: اطفي اللمبة."
+              : "You can ask: how much current now? how much did I use? the weather now or tomorrow? power save? or say: turn off the lamp.";
   }
   function speak(text) {
     try {
@@ -505,7 +533,8 @@
   const LAMP_WORDS = ["lamp", "light", "لمبة", "النور", "اللمبه"];
   let chat = [];
   async function smartReply(q) {
-    if (DEMO || !sb || has(q.toLowerCase(), LAMP_WORDS)) return null;
+    // lamp commands and weather questions are answered here: the app has the live weather, the smart AI does not
+    if (DEMO || !sb || has(q.toLowerCase(), LAMP_WORDS) || has(q.toLowerCase(), WEATHER_WORDS)) return null;
     try {
       const { data: d, error } = await sb.functions.invoke("ask", { body: { question: q, lang: voiceLang(), history: chat.slice(-6) } });
       if (error || !d || !d.answer) return null;
