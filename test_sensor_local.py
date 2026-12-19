@@ -65,4 +65,16 @@ check("no Supabase settings -> message", df.empty and "not set up" in err)
 
 check("age text", sensor.age_text(5) == "5 s ago" and sensor.age_text(125) == "2 min ago")
 
+# the LED model: its calculated rows are kept apart from the real sensor
+check("real readings leave the simulated device out", params["device_id"] == "neq." + sensor.SIM_DEVICE)
+sim_row = {**row(3, 3.5, 3.5, False), "device_id": sensor.SIM_DEVICE}
+with mock.patch("sensor.requests.get", return_value=Resp(200, [sim_row])) as g:
+    sim, err = sensor.fetch_readings(1, cfg=CFG, now=NOW, simulated=True)
+check("simulated = only the model", g.call_args.kwargs["params"]["device_id"] == "eq." + sensor.SIM_DEVICE)
+st8 = sensor.sim_state(sim, NOW)
+check("3.5 A -> 42 W, saving 50%, lamps 2 and 4 off", round(st8["watts"]) == 42 and round(st8["saving"], 2) == 0.5 and st8["lamps_off"])
+full = sensor.sim_state(sensor.to_frame([{**sim_row, "current_a": 7.0, "peak_a": 7.0}]), NOW)
+check("7 A -> 84 W, no saving, all lamps on", round(full["watts"]) == 84 and full["saving"] == 0 and not full["lamps_off"])
+check("model not running -> offline", sensor.sim_state(sim, NOW + timedelta(minutes=2)) == {"online": False}
+      and sensor.sim_state(sensor.to_frame([]), NOW) == {"online": False})
 print("RESULT:", "FAIL" if fails else "PASS", f"({fails} failed)")

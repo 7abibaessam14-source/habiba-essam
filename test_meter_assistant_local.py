@@ -128,6 +128,13 @@ check("an unreadable digit is never saved as a number", ma.read_meter_photo(phot
 c = FakeClient(json.dumps({"kind": "other_value", "reading": "85", "note": "Balance."}))
 r = ma.read_meter_photo(photo_bytes(), client=c)
 check("a card meter's balance is not a reading", r["kind"] == "other_value" and r["reading"] is None)
+for unit in ("EGP", "L.E.", "جنيه", "kW", "V"):
+    c = FakeClient(json.dumps({"unit": unit, "kind": "kwh", "reading": "137.50", "note": "137.50 kWh"}))
+    r = ma.read_meter_photo(photo_bytes(), client=c)
+    check(f"a number in {unit} is refused even if the model calls it kWh", r["kind"] == "other_value" and r["reading"] is None and unit in r["note"])
+for unit in ("kWh", "KWH", "", None, "كيلووات ساعة"):
+    c = FakeClient(json.dumps({"unit": unit, "kind": "kwh", "reading": "15230", "note": "Clear."}))
+    check(f"a reading with the unit {unit!r} still passes", ma.read_meter_photo(photo_bytes(), client=c)["reading"] == 15230)
 c = FakeClient(json.dumps({"kind": "something", "reading": "85", "note": "?"}))
 check("an unknown kind is treated as unclear", ma.read_meter_photo(photo_bytes(), client=c)["kind"] == "unclear")
 for bad in ("not json", "[1]", json.dumps({"kind": "kwh"}), None):
@@ -183,6 +190,15 @@ check("only digits keep the page language", ma._text_language("15420", "ar") == 
 c = FakeClient("تمام")
 ma.chat([{"role": "user", "content": "how am I doing?"}], facts, "ar", client=c)
 check("an English question on the Arabic page asks for English", "only in English" in c.sent["messages"][0]["content"])
+for q in ("ana bastahlek kam kilowatt fel yom?", "el fatora hatetla3 kam el shahr da?", "ezay awfar?", "el 3adad 15700", "3ayza a2alel el fatora"):
+    check(f"Franco is noticed: {q}", ma._is_franco(q))
+for q in ("How much CO2 do I cause?", "I have 3 ACs and a 2kW heater", "My meter shows 15610 today", "What was my bill in March 2025?",
+          "Is it cheaper after 7pm or 11pm?", "I run the AC 5hours a day for 3days", "El Sewedy meter, is it good?", "tips?", "ازاي اوفر؟"):
+    check(f"this is not Franco: {q}", not ma._is_franco(q))
+c = FakeClient("بتستهلك 10 kWh في اليوم.")
+r = ma.chat([{"role": "user", "content": "ana bastahlek kam fel yom?"}], facts, "en", client=c)
+check("a Franco question gets an Arabic answer", "only in Egyptian Arabic" in c.sent["messages"][0]["content"] and c.calls == 1 and "10" in r["text"])
+check("the bill rule is in the prompt", "typical_month_bill_egp is the expected monthly bill" in ma.CHAT_SYSTEM)
 c = FakeClient("ده رد بالعربي", then="An English answer.")
 r = ma.chat([{"role": "user", "content": "how am I doing?"}], facts, client=c)
 check("a reply in the wrong language is asked again", r["text"] == "An English answer." and c.calls == 2

@@ -1024,7 +1024,7 @@ def render_sim_model():
 
 
 def render_sensor():
-    """The real ESP32 + ACS712 readings from Supabase, refreshed every 5 seconds."""
+    """The LED house model, then the ESP32 + ACS712 readings from Supabase (sensor tested, not in the final prototype)."""
     c1, c2 = st.columns(2)
     hours = c1.selectbox("Show the last", [1, 6, 24, 168], index=0,
                          format_func=lambda h: "7 days" if h == 168 else f"{h} hour{'s' if h > 1 else ''}")
@@ -1039,7 +1039,7 @@ def render_sensor():
             return
         s = sensor.summary(df, volts=volts)
         if not s["has_data"]:
-            st.info("No readings in this period yet. Turn on the ESP32: it sends one reading every 5 seconds.")
+            st.info("No sensor readings in this period. With the sensor connected, the ESP32 sends one every 5 seconds.")
             return
 
         if s["online"]:
@@ -1075,6 +1075,9 @@ def render_sensor():
                 hide_index=True, width="stretch")
 
     render_sim_model()
+    st.subheader("Current sensor (ACS712)", anchor=False)
+    st.caption("Tested with the earlier prototype and not connected in the final one, so this part shows 'offline' or no "
+               "readings. The house model is at the top of the page while its ESP32 is running.")
     sensor_panel()
     render_power_save()
     render_sensor_ai(volts)
@@ -1158,8 +1161,9 @@ def render_power_save():
     device = powersave.DEFAULT_DEVICE
     st.divider()
     st.subheader("Power save mode", anchor=False)
-    st.caption("Like a phone's power save mode: when the current stays high for too long (for example two lamps left on), "
-               "the ESP32 warns, waits so you can cancel, then switches lamp 2 off.")
+    st.caption("Like a phone's power save mode: when the current stays high for too long, the ESP32 warns, then saves power. "
+               "In the house model the current is calculated, and lamps 2 and 4 go off. The earlier relay version "
+               "controlled lamp 2 only.")
     settings, err = powersave.load_settings(device)
     if err:
         st.warning(err)
@@ -1187,7 +1191,7 @@ def render_power_save():
         st.caption("Only an admin can change these settings.")
 
     with st.container(border=True):
-        st.markdown("**Lamp 2 by hand** (relay on the ESP32)")
+        st.markdown("**Lamps by hand** (house model: lamps 2 and 4; relay version: lamp 2)")
         mode = powersave.load_lamp_mode(device)
         labels = {"auto": "Auto (power save decides)", "on": "On", "off": "Off"}
 
@@ -1223,7 +1227,8 @@ def render_power_save():
                            "or whether off/on was typed in the Serial Monitor (type auto there).", icon="⚠️")
 
         lamp2_state()
-        st.caption("Needs the ESP32 version 3 and the relay. It reports the lamp with every reading (every 5 s).")
+        st.caption("The confirmation above, the energy saved and the log below come from the earlier relay version only. "
+                   "The house model reports its lamps at the top of this page.")
 
     @st.fragment(run_every=5)
     def power_save_status():
@@ -1774,6 +1779,8 @@ def home_energy_row():
     left, right = st.columns([3, 2])
     with left, st.container(key="card_day"):
         st.subheader(T("Your day"))
+        if offset:  # the history was moved to today's date (reports.today_series)
+            st.caption(T("Simulation: past meter data (2006–2010) replayed on today's date, not a live meter."))
         if len(today):
             st.metric(T("Last hour"), f"{today.iloc[-1]:.2f} {kwh_unit}")
             day = pd.DataFrame({"time": today.index, "kwh": today.values})
@@ -1851,6 +1858,8 @@ def render_home():
         st.subheader(T("This month's bill"))
         proj, tiers, flat, series, offset = bill_summary(get_ml()[0], res)
         budget = float(st.session_state.bill_budget)
+        if offset:
+            st.caption(T("Simulation: past meter data (2006–2010) replayed on today's date, not a live meter."))
         b1, b2 = st.columns([1, 2])
         b1.metric(T("Expected for {month}", month=month_year(proj["month"])), f"{proj['projected_egp']:,.0f} {egp}",
                   T("{x} EGP vs budget", x=f"{proj['projected_egp'] - budget:+,.0f}") if budget else None,
@@ -1895,7 +1904,7 @@ digraph {
   airflow [label="Airflow / ADF\\n(weekly pipeline)"];
   snow    [label="Snowflake\\nFACT + DIM"];
   app     [label="Streamlit\\nML · alerts · live"];
-  uci     [label="UCI file\\n(appliances)"];
+  uci     [label="UCI file\\n(online version)"];
   csv -> raw -> spark -> curated -> airflow;
   app -> snow -> airflow [dir=back];
   uci -> app [style=dashed];
@@ -1914,12 +1923,12 @@ def render_about():
                 {
                     "Dataset": "London LCL (LCL-June2015v2)",
                     "What it has": "Whole-house kWh per half hour, thousands of households",
-                    "Used for": "Azure / Spark / Snowflake pipeline, forecasting, anomalies, alerts",
+                    "Used for": "Azure / Spark / Snowflake pipeline; shown here only when Snowflake is connected",
                 },
                 {
                     "Dataset": "UCI Individual Household Electric Power Consumption",
                     "What it has": "One house, 1-minute readings + 3 sub-meters (kitchen, laundry, heater & AC)",
-                    "Used for": "Appliance-level analysis (the only dataset with appliance data)",
+                    "Used for": "This website: forecasting, anomalies, alerts, bill and appliances; also the weekly GitHub pipeline",
                 },
             ]
         ).set_index("Dataset")
@@ -1941,13 +1950,15 @@ def render_about():
                 ("Bill in EGP, budget alerts, saving assistant", "✅ Done", "Bill & Budget"),
                 ("Daily / weekly / monthly reports by Gmail, WhatsApp, SMS", "✅ Done (sending needs keys)", "Reports"),
                 ("LLM chatbot: meter reading by photo or text, advice", "✅ Done (chat needs a key)", "Meter assistant"),
+                ("ESP32 house model with LEDs, switched from the website", "✅ Simulated load (watts are calculated)", "Sensor"),
+                ("ACS712 current sensor and relay", "🧪 Tested, not in the final prototype", "Sensor"),
             ],
             columns=["Feature", "Status", "Page"],
         ).set_index("Feature")
     )
     st.caption(
         "Tech stack: Azure Data Lake Storage, Apache Spark, Apache Airflow, Snowflake, Python "
-        "(pandas, scikit-learn, XGBoost), Streamlit, Altair."
+        "(pandas, scikit-learn, XGBoost), Streamlit, Altair, Supabase, GitHub Actions, Groq API, ESP32 (Arduino C++)."
     )
 
 
@@ -1992,7 +2003,7 @@ PAGE_INTRO = {
     "anomalies": "Hours the model did not expect, found on data it never trained on.",
     "alerts": "Hours above the consumption limit, and anomaly alerts.",
     "live": "Simulated real-time monitoring.",
-    "sensor": "Real readings from the ESP32 + ACS712 current sensor, updated every 5 seconds.",
+    "sensor": "The ESP32 house model (simulated load) controlled from here, and the tools built for the ACS712 current sensor.",
     "pipeline": "Live status of the Airflow pipeline, from the Airflow REST API.",
     "about": "How the project works, the data it uses and what is done.",
 }

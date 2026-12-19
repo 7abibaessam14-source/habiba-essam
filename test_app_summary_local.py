@@ -34,7 +34,7 @@ fact, _, _ = load_uci(path)
 hourly = to_hourly(fact)
 res = train_and_compare(add_features(hourly))
 now = now_local().floor("h")
-readings = sensor_ai.make_demo_readings()
+readings = sensor_ai.make_demo_readings(end="2026-12-19 10:00+00:00")  # fixed time: the sample noise changes with the hour
 PIPE = {"conclusion": "success", "updated_at": "2026-12-04T00:10:00Z"}
 
 s = A.build_summary(fact, hourly, res, now, 500, readings, sensor_ai.DEFAULT_DEVICES, sensor_demo=True, pipeline=PIPE)

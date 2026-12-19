@@ -93,6 +93,8 @@ AR = {
     "Power you can": "طاقتك",
     "finally see.": "أخيرًا قدّام عينيك.",
     "Your day": "يومك",
+    "Simulation: past meter data (2006–2010) replayed on today's date, not a live meter.":
+        "محاكاة: بيانات عداد قديمة (2006–2010) معروضة على تاريخ اليوم، وليست عدادًا مباشرًا.",
     "Last hour": "آخر ساعة",
     "Where it goes": "الكهرباء بتروح فين",
     "This month": "هذا الشهر",

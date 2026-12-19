@@ -76,4 +76,30 @@ with mock.patch("powersave.requests.get", return_value=Resp(200, [ev(1, "restore
     df, err = ps.load_events("esp32-lab-1", 24, cfg=CFG, now=NOW)
 check("events sorted oldest first", err is None and list(df["event"]) == ["turned_off", "restored"])
 
+# lamp 2 state reported by the ESP32 (column lamp2_off) and the "waiting for the ESP32" check
+def lamp_row(sec_ago, off):
+    return {"created_at": (NOW - timedelta(seconds=sec_ago)).isoformat(), "lamp2_off": off}
+
+
+with mock.patch("powersave.requests.get", return_value=Resp(200, [lamp_row(4, True)])):
+    st = ps.load_lamp_state("esp32-lab-1", cfg=CFG, now=NOW)
+check("fresh report -> lamp off known", st["known"] and st["off"] is True and abs(st["age_s"] - 4) < 1e-6)
+with mock.patch("powersave.requests.get", return_value=Resp(400, {"message": "column lamp2_off does not exist"})):
+    st = ps.load_lamp_state("esp32-lab-1", cfg=CFG, now=NOW)
+check("no column yet -> unknown, no crash", st["known"] is False)
+check("old firmware (null) -> unknown", ps.lamp_state_from_row(lamp_row(3, None), NOW)["known"] is False)
+check("offline (60 s old) -> unknown", ps.lamp_state_from_row(lamp_row(60, False), NOW)["known"] is False)
+on_now, off_now = ps.lamp_state_from_row(lamp_row(2, False), NOW), ps.lamp_state_from_row(lamp_row(2, True), NOW)
+check("asked off, reports off -> ok", ps.lamp_check("off", off_now, None, NOW) == "ok")
+check("auto -> ok whatever it reports", ps.lamp_check("auto", off_now, None, NOW) == "ok")
+check("asked off 5 s ago, still on -> waiting",
+      ps.lamp_check("off", on_now, NOW - timedelta(seconds=5), NOW) == "waiting")
+check("asked off 60 s ago, still on -> not confirmed",
+      ps.lamp_check("off", on_now, NOW - timedelta(seconds=60), NOW) == "not_confirmed")
+check("asked on, unknown state -> unknown", ps.lamp_check("on", {"known": False, "off": None, "age_s": None}, None, NOW) == "unknown")
+
+with mock.patch("powersave.requests.post", return_value=Resp(201)) as p:
+    ps.set_lamp("esp32-lab-1", "off", cfg=CFG)
+    sent = p.call_args.kwargs["json"]
+check("lamp command carries a new stamp (same button twice still works)", sent["lamp2_manual"] == "off" and sent["restore_at"])
 print("RESULT:", "FAIL" if fails else "PASS", f"({fails} failed)")
