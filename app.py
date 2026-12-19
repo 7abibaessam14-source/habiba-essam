@@ -992,6 +992,37 @@ def render_live():
     live_panel()
 
 
+def render_sim_model():
+    """The small house model with 4 LEDs (hardware/esp32_dim_demo_v5): shown only while it is running."""
+    can_edit = auth.is_admin() or not auth.login_enabled()
+
+    @st.fragment(run_every=3)
+    def sim_panel():
+        df, err = sensor.fetch_readings(1, simulated=True)
+        s = sensor.sim_state(df) if not err else {"online": False}
+        if not s["online"]:
+            return
+        with st.container(border=True):
+            st.subheader("House model", anchor=False)
+            st.warning("**Simulated load.** Each small LED stands for a 21 W lamp. The watts are calculated from the "
+                       "brightness, not measured by the sensor.", icon=":material/science:")
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Power (simulated)", f"{s['watts']:.0f} W", help=f"Full light is {s['full_w']:.0f} W.")
+            m2.metric("Current (simulated)", f"{s['amps']:.2f} A", help="Calculated at 12 V.")
+            m3.metric("Saving", f"{s['saving']:.0%}")
+            for col, n in zip(st.columns(4), range(1, 5)):
+                on = n in (1, 3) or not s["lamps_off"]
+                col.markdown(f"{'💡' if on else '⚫'} Lamp {n}: **{'on' if on else 'off'}**")
+            b1, b2 = st.columns(2)
+            for col, label, mode in ((b1, "Save power (lamps 2 and 4 off)", "off"), (b2, "Full light", "on")):
+                if col.button(label, key=f"sim_{mode}", disabled=not can_edit, width="stretch"):
+                    ok, msg = powersave.set_lamp(powersave.DEFAULT_DEVICE, mode)
+                    st.toast("Sent. The lamps change in a few seconds." if ok else msg, icon="✅" if ok else "⚠️")
+            st.caption(f"Reported by the ESP32 {sensor.age_text(s['age_s'])}.")
+
+    sim_panel()
+
+
 def render_sensor():
     """The real ESP32 + ACS712 readings from Supabase, refreshed every 5 seconds."""
     c1, c2 = st.columns(2)
@@ -1043,6 +1074,7 @@ def render_sensor():
                     ["time", "current_a", "peak_a", "over_threshold", "samples", "rssi_dbm"]],
                 hide_index=True, width="stretch")
 
+    render_sim_model()
     sensor_panel()
     render_power_save()
     render_sensor_ai(volts)
@@ -1148,7 +1180,7 @@ def render_power_save():
                                  disabled=not can_edit, help="Used to work out the energy saved.")
         if st.form_submit_button("Save", icon=":material/save:", type="primary", disabled=not can_edit):
             ok, msg = powersave.save_settings(device, enabled, limit_a, after_min, warn_s, lamp_w)
-            (st.success if ok else st.error)(msg + (" The ESP32 picks it up within about 10 seconds." if ok else ""))
+            (st.success if ok else st.error)(msg + (" The ESP32 picks it up within a few seconds." if ok else ""))
             settings = {**settings, "enabled": enabled, "limit_a": limit_a, "after_min": after_min, "warn_s": warn_s,
                         "lamp_w": lamp_w} if ok else settings
     if not can_edit:
@@ -1158,12 +1190,40 @@ def render_power_save():
         st.markdown("**Lamp 2 by hand** (relay on the ESP32)")
         mode = powersave.load_lamp_mode(device)
         labels = {"auto": "Auto (power save decides)", "on": "On", "off": "Off"}
-        new = st.segmented_control("Lamp 2", list(labels), default=mode, format_func=labels.get,
-                                   key="lamp2_mode", disabled=not can_edit, label_visibility="collapsed")
-        if new and new != mode:
+
+        def send_lamp_mode():  # only a real click sends; a change made in the app or the model is never overwritten
+            new = st.session_state.get("lamp2_mode")
+            if not new:
+                return
             ok, msg = powersave.set_lamp(device, new)
-            st.toast("Sent. The ESP32 switches it within about 10 seconds." if ok else msg, icon="✅" if ok else "⚠️")
-        st.caption("Works with the ESP32 version 2 and the relay. Without a relay the ESP32 only logs what it would do.")
+            if ok:
+                st.session_state["lamp2_sent_at"] = pd.Timestamp.now(tz="UTC")
+            st.toast("Sent. Waiting for the ESP32 to confirm..." if ok else msg, icon="✅" if ok else "⚠️")
+
+        st.session_state["lamp2_mode"] = mode  # always show what the database says
+        st.segmented_control("Lamp 2", list(labels), format_func=labels.get, key="lamp2_mode",
+                             disabled=not can_edit, label_visibility="collapsed", on_change=send_lamp_mode)
+
+        @st.fragment(run_every=3)
+        def lamp2_state():
+            want = powersave.load_lamp_mode(device)  # from the database: the app may have changed it too
+            state = powersave.load_lamp_state(device)
+            check = powersave.lamp_check(want, state, st.session_state.get("lamp2_sent_at"))
+            if check == "unknown":
+                st.caption("Lamp 2 state: unknown (the ESP32 is offline, or it does not report the lamp yet).")
+                return
+            now_text = "OFF" if state["off"] else "ON"
+            if check == "ok":
+                st.success(f"Lamp 2 is **{now_text}** · confirmed by the ESP32 {sensor.age_text(state['age_s'])}",
+                           icon=":material/power_off:" if state["off"] else ":material/lightbulb:")
+            elif check == "waiting":
+                st.info(f"Waiting for the ESP32... (lamp 2 is still {now_text})", icon="⏳")
+            else:
+                st.warning(f"The ESP32 has not switched lamp 2 yet (it still reports {now_text}). Check its Wi-Fi, "
+                           "or whether off/on was typed in the Serial Monitor (type auto there).", icon="⚠️")
+
+        lamp2_state()
+        st.caption("Needs the ESP32 version 3 and the relay. It reports the lamp with every reading (every 5 s).")
 
     @st.fragment(run_every=5)
     def power_save_status():
@@ -1187,7 +1247,7 @@ def render_power_save():
             st.warning(f"Lamp 2 was switched off by power save at {since:%H:%M}.", icon=":material/power_off:")
             if st.button("Turn lamp 2 back on", icon=":material/power:", disabled=not can_edit):
                 ok, msg = powersave.restore(device)
-                st.toast("The ESP32 switches it on within about 10 seconds." if ok else msg, icon="✅" if ok else "⚠️")
+                st.toast("The ESP32 switches it on within a few seconds." if ok else msg, icon="✅" if ok else "⚠️")
 
         m1, m2 = st.columns(2)
         m1.metric("Energy saved (last 24 h)", f"{powersave.saved_wh(events, settings['lamp_w']):.1f} Wh",

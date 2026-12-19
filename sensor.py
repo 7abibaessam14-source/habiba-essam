@@ -13,6 +13,8 @@ import requests
 
 import store
 
+SIM_DEVICE = "esp32-demo-simulated"  # the LED model (hardware/esp32_dim_demo_v5): calculated, NOT measured
+SIM_LAMPS, SIM_LAMP_W, SIM_VOLTS = 4, 21.0, 12.0
 OFFLINE_AFTER_S = 30  # no row for 30 s (the ESP32 sends every 5 s) = device offline
 COLUMNS = ["created_at", "device_id", "current_a", "peak_a", "threshold_a", "over_threshold", "samples", "rssi_dbm"]
 
@@ -21,9 +23,10 @@ PAGE = 1000          # Supabase sends at most 1000 rows per request
 MAX_ROWS = 25000
 
 
-def fetch_readings(hours=1, cfg=None, now=None, timeout=15, minutely=None):
+def fetch_readings(hours=1, cfg=None, now=None, timeout=15, minutely=None, simulated=False):
     """(DataFrame of the last `hours` of readings, oldest first, error text or None).
     Up to 1 hour: every 5-second reading. Longer: the per-minute averages (view sensor_minutely, hardware/ai_setup.sql),
+    simulated=False leaves the LED model's calculated rows out, so they never mix with real readings; True = only them.
     so 14 days are about 20,000 rows instead of 240,000. Newest first in pages of 1000, then put in time order."""
     cfg = cfg or store.supabase_config()
     if not cfg:
@@ -36,7 +39,8 @@ def fetch_readings(hours=1, cfg=None, now=None, timeout=15, minutely=None):
         try:
             r = requests.get(
                 f"{url}/rest/v1/{table}",
-                params={"select": ",".join(COLUMNS), "created_at": f"gte.{since.isoformat(timespec='seconds')}",
+                params={"select": ",".join(COLUMNS), "device_id": f"{'eq' if simulated else 'neq'}.{SIM_DEVICE}",
+                        "created_at": f"gte.{since.isoformat(timespec='seconds')}",
                         "order": "created_at.desc", "limit": str(PAGE), "offset": str(len(rows))},
                 headers=store._headers(key), timeout=timeout,
             )
@@ -133,6 +137,18 @@ def summary(df, now=None, volts=12.0):
         "rssi_dbm": None if pd.isna(last["rssi_dbm"]) else int(last["rssi_dbm"]),
         "rows": len(df),
     }
+
+
+def sim_state(df, now=None):
+    """The LED model's last report, worked out from its calculated current. {'online': False} when it is not running.
+    Lamps 1 and 3 always stay on; lamps 2 and 4 are the ones power saving switches off."""
+    s = summary(df, now, SIM_VOLTS)
+    if not s["has_data"] or not s["online"]:
+        return {"online": False}
+    full = SIM_LAMPS * SIM_LAMP_W
+    share = min(max((s["watts"] - full / 2) / (full / 2), 0.0), 1.0)  # brightness of lamps 2 and 4
+    return {"online": True, "age_s": s["age_s"], "amps": s["current_a"], "watts": s["watts"], "full_w": full,
+            "saving": max(1 - s["watts"] / full, 0.0), "share": share, "lamps_off": share < 0.5}
 
 
 def age_text(seconds):

@@ -91,10 +91,12 @@ LAMP_MODES = ("auto", "on", "off")  # auto = power save decides; on / off = swit
 
 
 def set_lamp(device_id, mode, cfg=None):
-    """Lamp 2 by hand: 'on', 'off' or back to 'auto'. The ESP32 (version 2) applies it within about 10 seconds."""
+    """Lamp 2 by hand: 'on', 'off' or back to 'auto'. The ESP32 (version 3) applies it within about 3 seconds."""
     if mode not in LAMP_MODES:
         return False, "Unknown mode."
-    return _upsert(device_id, {"lamp2_manual": mode}, cfg)
+    # restore_at also changes, so the ESP32 sees a new command even when the same button is pressed twice
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return _upsert(device_id, {"lamp2_manual": mode, "restore_at": stamp}, cfg)
 
 
 def load_lamp_mode(device_id, cfg=None):
@@ -109,6 +111,50 @@ def load_lamp_mode(device_id, cfg=None):
         return (rows[0].get("lamp2_manual") or "auto") if rows else "auto"
     except (requests.RequestException, ValueError, KeyError, TypeError, IndexError):
         return "auto"
+
+
+LAMP_FRESH_S = 30   # a lamp report older than this (the ESP32 sends every 5 s) is not trusted
+LAMP_WAIT_S = 30    # after a command, show "waiting" this long before "not confirmed"
+
+
+def load_lamp_state(device_id, cfg=None, now=None):
+    """What the ESP32 last reported about lamp 2 (column lamp2_off, hardware/relay_state_setup.sql).
+    {'known': bool, 'off': bool or None, 'age_s': seconds or None}. Unknown when there is no fresh report."""
+    unknown = {"known": False, "off": None, "age_s": None}
+    cfg = _cfg(cfg)
+    if not cfg:
+        return unknown
+    url, key = cfg
+    try:
+        r = requests.get(f"{url}/rest/v1/sensor_readings",
+                         params={"select": "created_at,lamp2_off", "device_id": f"eq.{device_id}",
+                                 "order": "created_at.desc", "limit": "1"},
+                         headers=store._headers(key), timeout=TIMEOUT)
+        rows = r.json() if r.status_code == 200 else []   # 400 = the column does not exist yet
+    except (requests.RequestException, ValueError):
+        return unknown
+    return lamp_state_from_row(rows[0] if rows else None, now)
+
+
+def lamp_state_from_row(row, now=None):
+    if not row or row.get("lamp2_off") is None:
+        return {"known": False, "off": None, "age_s": None}
+    now = pd.Timestamp(now or datetime.now(timezone.utc))
+    age = (now - pd.Timestamp(row["created_at"])).total_seconds()
+    return {"known": age <= LAMP_FRESH_S, "off": bool(row["lamp2_off"]), "age_s": max(age, 0.0)}
+
+
+def lamp_check(mode, state, sent_at=None, now=None):
+    """Did the ESP32 do what was asked? 'ok' / 'waiting' / 'not_confirmed' / 'unknown'.
+    mode = lamp2_manual (auto / on / off); sent_at = when this page sent the command (None = not this visit)."""
+    if not state["known"]:
+        return "unknown"
+    if mode not in ("on", "off") or state["off"] == (mode == "off"):
+        return "ok"   # in auto, power save decides: whatever the ESP32 reports is right
+    now = pd.Timestamp(now or datetime.now(timezone.utc))
+    if sent_at is not None and (now - pd.Timestamp(sent_at)).total_seconds() < LAMP_WAIT_S:
+        return "waiting"
+    return "not_confirmed"
 
 
 def load_events(device_id, hours=24, cfg=None, now=None):
