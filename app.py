@@ -1808,7 +1808,7 @@ def render_home():
     hero, _ = st.columns([3, 2])
     hero.html(f'<h1 class="energy-hero">{T("Power you can")} <em>{T("finally see.")}</em></h1>')
     hero.caption(T(
-        "Smart-meter electricity pipeline: Azure Data Lake → Spark → Airflow → Snowflake → this dashboard, "
+        "Household electricity data, checked and cleaned every week in Python on GitHub Actions, "
         "with machine learning, alerts and live monitoring on top."
     ))
     st.space("large")
@@ -1895,19 +1895,18 @@ digraph {
   node [shape=box, style="rounded,filled", fillcolor="#E3F2F4", color="#0E7C86", fontcolor="#1B2430",
         fontname="Helvetica", fontsize=14, margin="0.2,0.1"];
   edge [color="#7A8794", fontcolor="#7A8794", fontname="Helvetica", fontsize=11];
-  { rank=same; csv; raw; spark; curated; }
-  { rank=same; uci; app; snow; airflow; }
-  csv     [label="London LCL\\nCSV files"];
-  raw     [label="Data Lake\\nraw"];
-  spark   [label="Spark\\ncleaning"];
-  curated [label="Data Lake\\ncurated"];
-  airflow [label="Airflow / ADF\\n(weekly pipeline)"];
-  snow    [label="Snowflake\\nFACT + DIM"];
-  app     [label="Streamlit\\nML · alerts · live"];
-  uci     [label="UCI file\\n(online version)"];
-  csv -> raw -> spark -> curated -> airflow;
-  app -> snow -> airflow [dir=back];
-  uci -> app [style=dashed];
+  { rank=same; uci; app; supa; esp; }
+  { rank=same; pipe; phone; }
+  uci   [label="UCI data"];
+  pipe  [label="Weekly pipeline\\nPython · GitHub Actions"];
+  app   [label="Website (Streamlit)\\nML · alerts · live"];
+  supa  [label="Supabase\\ncloud database"];
+  esp   [label="ESP32\\nhouse model"];
+  phone [label="Phone app"];
+  uci -> app;
+  uci -> pipe [label="check, clean"];
+  app -> supa -> esp [dir=both];
+  supa -> phone [dir=both];
 }
 """
 
@@ -1923,7 +1922,7 @@ def render_about():
                 {
                     "Dataset": "London LCL (LCL-June2015v2)",
                     "What it has": "Whole-house kWh per half hour, thousands of households",
-                    "Used for": "Azure / Spark / Snowflake pipeline; shown here only when Snowflake is connected",
+                    "Used for": "First version of the pipeline (Spark on Azure); not used by this website",
                 },
                 {
                     "Dataset": "UCI Individual Household Electric Power Consumption",
@@ -1945,7 +1944,7 @@ def render_about():
                 ("Real-time monitoring", "✅ Simulated stream (replay)", "Live"),
                 ("Azure Data Factory", "📄 Template ready (needs an Azure subscription)", "adf/"),
                 ("Weekly data pipeline raw → curated", "✅ Runs free on GitHub Actions", "pipeline.py"),
-                ("Pipeline monitoring", "✅ Needs Airflow running", "Pipeline monitor"),
+                ("Airflow pipeline monitoring", "📄 First design (needs an Airflow server)", "Pipeline monitor"),
                 ("Login with roles, light / dark theme", "✅ Done", "Sidebar"),
                 ("Bill in EGP, budget alerts, saving assistant", "✅ Done", "Bill & Budget"),
                 ("Daily / weekly / monthly reports by Gmail, WhatsApp, SMS", "✅ Done (sending needs keys)", "Reports"),
@@ -1957,8 +1956,8 @@ def render_about():
         ).set_index("Feature")
     )
     st.caption(
-        "Tech stack: Azure Data Lake Storage, Apache Spark, Apache Airflow, Snowflake, Python "
-        "(pandas, scikit-learn, XGBoost), Streamlit, Altair, Supabase, GitHub Actions, Groq API, ESP32 (Arduino C++)."
+        "Tech stack: Python (pandas, scikit-learn, XGBoost), Streamlit, Altair, Supabase, GitHub Actions, Groq API, "
+        "ESP32 (Arduino C++). First pipeline version: Apache Spark on Azure, with Airflow and Snowflake in the design."
     )
 
 
@@ -2004,7 +2003,7 @@ PAGE_INTRO = {
     "alerts": "Hours above the consumption limit, and anomaly alerts.",
     "live": "Simulated real-time monitoring.",
     "sensor": "The ESP32 house model (simulated load) controlled from here, and the tools built for the ACS712 current sensor.",
-    "pipeline": "Live status of the Airflow pipeline, from the Airflow REST API.",
+    "pipeline": "Airflow monitor from the first design. The weekly pipeline now runs on GitHub Actions (see Home).",
     "about": "How the project works, the data it uses and what is done.",
 }
 

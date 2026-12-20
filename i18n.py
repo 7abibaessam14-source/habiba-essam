@@ -126,7 +126,8 @@ AR = {
     "Hours the model did not expect, found on data it never trained on.": "ساعات لم يتوقعها النموذج، على بيانات لم يتدرب عليها.",
     "Hours above the consumption limit, and anomaly alerts.": "الساعات التي تجاوزت حد الاستهلاك، وتنبيهات القراءات غير الطبيعية.",
     "Simulated real-time monitoring.": "مراقبة لحظية (محاكاة).",
-    "Live status of the Airflow pipeline, from the Airflow REST API.": "حالة خط بيانات Airflow الآن، من واجهة Airflow REST API.",
+    "Airflow monitor from the first design. The weekly pipeline now runs on GitHub Actions (see Home).":
+        "متابعة Airflow من التصميم الأول. خط البيانات الأسبوعي يعمل الآن على GitHub Actions (انظر الصفحة الرئيسية).",
     "How the project works, the data it uses and what is done.": "كيف يعمل المشروع، والبيانات المستخدمة، وما تم إنجازه.",
     "This page is in English for now.": "هذه الصفحة متاحة بالإنجليزية حاليًا.",
     "Data: {source}": "البيانات: {source}",
@@ -173,10 +174,10 @@ AR = {
     "The database refused to save your choice. Please try again later.": "رفضت قاعدة البيانات حفظ اختيارك. حاول لاحقًا.",
 
     # ---- Home
-    "Smart-meter electricity pipeline: Azure Data Lake → Spark → Airflow → Snowflake → this dashboard, "
+    "Household electricity data, checked and cleaned every week in Python on GitHub Actions, "
     "with machine learning, alerts and live monitoring on top.":
-        "خط بيانات لاستهلاك الكهرباء من العدادات الذكية: تمر البيانات على Azure Data Lake ثم Spark ثم Airflow ثم "
-        "Snowflake ثم هذه اللوحة، مع تعلّم الآلة والتنبيهات والمراقبة المباشرة.",
+        "بيانات استهلاك كهرباء منزلية تُفحص وتُنظَّف كل أسبوع بلغة Python على GitHub Actions، "
+        "مع تعلّم الآلة والتنبيهات والمراقبة المباشرة.",
     "Data source": "مصدر البيانات",
     "connected": "متصل",
     "not connected": "غير متصل",
