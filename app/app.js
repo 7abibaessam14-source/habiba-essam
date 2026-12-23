@@ -33,7 +33,8 @@
   let sb = null;
   let tab = "now";
   let timer = null;
-  let data = { readings: [], settings: null, events: [], error: null };
+  let data = { readings: [], settings: null, events: [], lamp: null, error: null };
+  let lampSentAt = 0; // when this phone last sent a Lamp 2 command (for "Waiting for the ESP32…")
   let draft = null; // power save settings being edited
   let isAdmin = false; // only the owner (table app_admins) may change power save; new accounts only view
   let loginMode = "signin";
@@ -127,7 +128,12 @@
     const events = [ev(25, "warning", 3.5), ev(24, "turned_off", 3.5), ev(6, "restored", 1.8), ev(0.3, "warning", 3.5)];
     const settings = data.settings && data.settings._demo ? data.settings
       : { _demo: true, enabled: true, limit_a: 3, after_min: 10, warn_s: 60, lamp_w: 21, lamp2_manual: "auto" };
-    return { readings, events, settings, error: null };
+    // demo: the "ESP32" confirms a command 3 seconds after it was sent
+    const prev = data.lamp && data.lamp._demo ? data.lamp : { _demo: true, created_at: new Date(now).toISOString(), lamp2_off: false };
+    const lamp = { ...prev, created_at: new Date(now).toISOString() };
+    if (settings.lamp2_manual !== "auto" && Date.now() - lampSentAt > 3000) lamp.lamp2_off = settings.lamp2_manual === "off";
+    if (settings.lamp2_manual === "auto" && Date.now() - lampSentAt > 3000) lamp.lamp2_off = false;
+    return { readings, events, settings, lamp, error: null };
   }
 
   async function load() {
@@ -143,10 +149,18 @@
           .eq("device_id", DEVICE).gte("created_at", since(24)).order("created_at", { ascending: true }).limit(500),
       ]);
       const err = r.error || s.error || e.error;
+      // lamp 2 as the ESP32 last reported it (column lamp2_off); an error only means the column is not there yet
+      let lamp = null;
+      try {
+        const l = await sb.from("sensor_readings").select("created_at,lamp2_off").eq("device_id", DEVICE)
+          .order("created_at", { ascending: false }).limit(1);
+        lamp = !l.error && l.data && l.data[0] ? l.data[0] : null;
+      } catch (x) { lamp = null; }
       data = {
         readings: r.data || [],
         settings: (s.data && s.data[0]) || { enabled: false, limit_a: 3, after_min: 10, warn_s: 60, lamp_w: 21 },
         events: e.data || [],
+        lamp,
         error: err ? (err.message || "Could not load the data.") : null,
       };
     } catch (x) {
@@ -435,18 +449,37 @@
     return "Notifications are on.";
   }
 
+  // same rules as powersave.lamp_check() on the website: ok / waiting / not_confirmed / unknown
+  function lampCheck(mode) {
+    const l = data.lamp;
+    if (!l || l.lamp2_off === null || l.lamp2_off === undefined) return { check: "unknown" };
+    const age = (Date.now() - new Date(l.created_at).getTime()) / 1000;
+    if (age > 30) return { check: "unknown" };
+    const off = !!l.lamp2_off;
+    if ((mode !== "on" && mode !== "off") || off === (mode === "off")) return { check: "ok", off, age };
+    return { check: Date.now() - lampSentAt < 30000 ? "waiting" : "not_confirmed", off, age };
+  }
+  function lampStateLine(mode) {
+    const s = lampCheck(mode);
+    if (s.check === "unknown") return `<div class="lbl small" style="margin-top:8px">Lamp 2 state: unknown (ESP32 offline or not reporting yet)</div>`;
+    const now = s.off ? "OFF" : "ON";
+    if (s.check === "ok") return `<div class="row" style="margin-top:10px"><span><span class="dot" style="background:${s.off ? "var(--danger)" : "var(--ok)"}"></span>Lamp 2 is ${now}</span><span class="pill">confirmed ${ago(s.age)}</span></div>`;
+    if (s.check === "waiting") return `<div class="row" style="margin-top:10px"><span>⏳ Waiting for the ESP32…</span><span class="pill">still ${now}</span></div>`;
+    return `<div class="lbl small" style="margin-top:10px;color:var(--danger)">The ESP32 has not switched lamp 2 yet (still ${now}). Check its Wi-Fi.</div>`;
+  }
   function lampCard() {
     const mode = (data.settings && data.settings.lamp2_manual) || "auto";
     const names = { auto: "Auto", on: "On", off: "Off" };
-    if (!isAdmin) return `<div class="card row"><span>Lamp 2</span><span class="pill">${names[mode]}</span></div>`;
+    if (!isAdmin) return `<div class="card"><div class="row"><span>Lamp 2</span><span class="pill">${names[mode]}</span></div>${lampStateLine(mode)}</div>`;
     return `<div class="card"><div class="lbl" style="margin-bottom:8px">Lamp 2 by hand</div>
       <div class="seg" style="margin:0">${["auto", "on", "off"].map((m) =>
         `<button data-lamp="${m}" class="${m === mode ? "sel" : ""}">${m === "on" ? "💡 " : m === "off" ? "⏻ " : ""}${names[m]}</button>`).join("")}</div>
-      <div class="lbl small" style="margin-top:8px">Auto = power save decides. The ESP32 switches within about 10 seconds.</div></div>`;
+      ${lampStateLine(mode)}
+      <div class="lbl small" style="margin-top:8px">Auto = power save decides. The ESP32 switches within a few seconds and confirms it here.</div></div>`;
   }
   async function setLamp(mode) {
     const err = await saveSettings({ lamp2_manual: mode });
-    if (!err && data.settings) data.settings.lamp2_manual = mode;
+    if (!err && data.settings) { data.settings.lamp2_manual = mode; lampSentAt = Date.now(); }
     return err;
   }
 
@@ -475,12 +508,12 @@
     if (has(q, ["turn off", "switch off", "اطفي", "اقفل", "طفي"]) && has(q, ["lamp", "light", "لمبة", "النور", "اللمبه"])) {
       if (!isAdmin) return ar ? "بس صاحب المشروع يقدر يتحكم في اللمبة." : "Only the owner can switch the lamp.";
       const e = await setLamp("off");
-      return e ? (ar ? "معرفتش أبعت الأمر." : "I could not send that.") : (ar ? "تمام، هطفي لمبة 2 خلال 10 ثواني." : "OK, lamp 2 switches off within about 10 seconds.");
+      return e ? (ar ? "معرفتش أبعت الأمر." : "I could not send that.") : (ar ? "تمام، هطفي لمبة 2 خلال ثواني. هتلاقي التأكيد في تاب Power save." : "OK, lamp 2 switches off within a few seconds. The Power save tab shows when it is confirmed.");
     }
     if (has(q, ["turn on", "switch on", "ولع", "شغل", "افتح"]) && has(q, ["lamp", "light", "لمبة", "النور", "اللمبه"])) {
       if (!isAdmin) return ar ? "بس صاحب المشروع يقدر يتحكم في اللمبة." : "Only the owner can switch the lamp.";
       const e = await setLamp("on");
-      return e ? (ar ? "معرفتش أبعت الأمر." : "I could not send that.") : (ar ? "تمام، هولّع لمبة 2 خلال 10 ثواني." : "OK, lamp 2 switches on within about 10 seconds.");
+      return e ? (ar ? "معرفتش أبعت الأمر." : "I could not send that.") : (ar ? "تمام، هولّع لمبة 2 خلال ثواني. هتلاقي التأكيد في تاب Power save." : "OK, lamp 2 switches on within a few seconds. The Power save tab shows when it is confirmed.");
     }
     if (has(q, WEATHER_WORDS)) {
       // "tomorrow" -> tomorrow's forecast; anything else ("weather now", "is it hot?") -> the weather right now
@@ -890,7 +923,7 @@
     }
     if (b.dataset.lamp) {
       const err = await setLamp(b.dataset.lamp);
-      toast(err ? "Not sent: " + err : "Sent. The ESP32 switches lamp 2 within about 10 seconds.");
+      toast(err ? "Not sent: " + err : "Sent. Waiting for the ESP32 to confirm…");
       render();
       return;
     }
@@ -902,7 +935,7 @@
     if (act === "toggle") { draft.enabled = !draft.enabled; render(); return; }
     if (act === "save") {
       const err = await saveSettings({ enabled: !!draft.enabled, limit_a: draft.limit_a, after_min: draft.after_min, warn_s: draft.warn_s, lamp_w: draft.lamp_w });
-      toast(err ? "Not saved: " + err : "Saved. The ESP32 picks it up within about 10 seconds.");
+      toast(err ? "Not saved: " + err : "Saved. The ESP32 picks it up within a few seconds.");
       draft = null; await refresh();
     }
     if (act === "cancel") {
@@ -914,7 +947,7 @@
     }
     if (act === "restore") {
       const err = await saveSettings({ restore_at: new Date().toISOString() });
-      toast(err ? "Failed: " + err : "Lamp 2 switches on within about 10 seconds.");
+      toast(err ? "Failed: " + err : "Lamp 2 switches on within a few seconds.");
       if (!DEMO) await refresh();
     }
     if (act === "push") {
