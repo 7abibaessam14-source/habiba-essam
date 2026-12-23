@@ -62,6 +62,15 @@ async function groq(key: string, body: Record<string, unknown>) {
   return String(choice.message?.content || "").trim();
 }
 
+// "12 seconds ago" / "5 minutes ago" / "3 hours ago" / "6 days ago" (not "575231 seconds ago")
+function agoText(seconds: number) {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} seconds ago`;
+  if (s < 3600) return `${Math.floor(s / 60)} minutes ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} hours ago`;
+  return `${Math.floor(s / 86400)} days ago`;
+}
+
 async function facts() {
   const secret = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || (Object.values(JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}"))[0] as string);
   const db = createClient(Deno.env.get("SUPABASE_URL")!, secret);
@@ -74,7 +83,7 @@ async function facts() {
   const online = r ? (Date.now() - new Date(r.created_at).getTime()) / 1000 <= 30 : false;
   return {
     sensor_now: r ? { online, current_a: r.current_a, watts_at_12v: Math.round(r.current_a * 12 * 10) / 10, limit_a: r.threshold_a,
-                      above_limit: r.over_threshold, seconds_ago: Math.round((Date.now() - new Date(r.created_at).getTime()) / 1000) } : "no readings",
+                      above_limit: r.over_threshold, last_reading: agoText((Date.now() - new Date(r.created_at).getTime()) / 1000) } : "no readings",
     bill: d.bill ? { month: d.bill.month, used_egp: d.bill.used_egp, expected_month_egp: d.bill.projected_egp, range_egp: [d.bill.low_egp, d.bill.high_egp],
                      last_month_egp: d.bill.prev_egp, budget_egp: d.bill.budget_egp, over_budget_egp: d.bill.over_budget_egp,
                      price_of_next_kwh: d.bill.price_now, next_tier: d.bill.next_tier, co2_kg: d.bill.co2_kg, tips: (d.bill.tips || []).map((t: any) => t.text) } : null,
